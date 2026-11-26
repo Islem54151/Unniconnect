@@ -68,7 +68,10 @@ export default async function AdminDashboard() {
               'use server';
               await seedDatabaseAction(true);
             }}>
-  
+              <SubmitButton variant="secondary" className="!min-h-[40px] text-xs">
+                <Database className="w-4 h-4" />
+                <span>Réinitialiser les données de démo</span>
+              </SubmitButton>
             </form>
           </div>
         </div>

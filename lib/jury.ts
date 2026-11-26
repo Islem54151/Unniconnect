@@ -163,3 +163,14 @@ export async function buildJuryBoard(
     sansDecision,
   };
 }
+
+/** LMD result of one student for each semester of the programme (same calculation as the jury view). */
+export async function studentLmd(etudiantId: string): Promise<{ semestre: string; row: JuryRow }[]> {
+  const out: { semestre: string; row: JuryRow }[] = [];
+  for (const semestre of await jurySemesters()) {
+    const board = await buildJuryBoard(semestre);
+    const row = board.filieres.flatMap((f) => f.rows).find((r) => r.etudiantId === etudiantId);
+    if (row) out.push({ semestre, row });
+  }
+  return out;
+}

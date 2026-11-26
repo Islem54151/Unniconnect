@@ -381,11 +381,15 @@ export async function seedDatabase(force: boolean = false) {
   await Note.create({ valeur: 7.5, type: 'examen', etudiant: studentNour._id, matiere: matAlgo._id });
 
   // Lot en brouillon (démo publication) : DS de NoSQL saisi par Pr. Dupont, pas encore publié.
-  // Invisible pour les étudiants ; sa publication déclenche l'agent (Nour < 10, Sarah ≥ 16).
-  // Ali : 1,75 au lieu de 17,5 (erreur de virgule) : l'analyse d'anomalies le signale avant publication.
+  // Invisible pour les étudiants ; sa publication déclenche l'agent (Lina < 10, Sarah ≥ 16).
+  // Ali : 1,75 au lieu de 17,5. Avec 5 notes dans le lot, l'analyse d'anomalies le signale pour trois raisons :
+  // écart à la moyenne du groupe (> 2 écarts-types), erreur de virgule probable et saut avec son TP (17,5).
+  // Nour : 11,7, comme en Web, pour que la publication de ce lot ne change pas son cas limite (9,81).
   await Note.create({ valeur: 1.75, type: 'DS', statut: 'brouillon', etudiant: studentAli._id, matiere: matNoSQL._id });
-  await Note.create({ valeur: 8.5, type: 'DS', statut: 'brouillon', etudiant: studentNour._id, matiere: matNoSQL._id });
+  await Note.create({ valeur: 11.7, type: 'DS', statut: 'brouillon', etudiant: studentNour._id, matiere: matNoSQL._id });
   await Note.create({ valeur: 16.5, type: 'DS', statut: 'brouillon', etudiant: studentSarah._id, matiere: matNoSQL._id });
+  await Note.create({ valeur: 8.5, type: 'DS', statut: 'brouillon', etudiant: studentLina._id, matiere: matNoSQL._id });
+  await Note.create({ valeur: 14.0, type: 'DS', statut: 'brouillon', etudiant: studentAmine._id, matiere: matNoSQL._id });
 
   // Historique initial de chaque note (auteur : enseignant de la matière).
   const auteurParMatiere = new Map([

@@ -71,7 +71,7 @@ export default async function VerifyPage({ params }: { params: Promise<{ token: 
                         <td className="py-2 pr-3 font-bold">{fmt(moy)}</td>
                         <td className="py-2 pr-3">{ects}</td>
                         <td className={`py-2 font-semibold ${ok ? 'text-emerald-700' : 'text-rose-700'}`}>
-                          {moy === null ? 'Non évaluée' : ok ? 'Validée' : 'Non validée'}
+                          {moy === null ? 'Non évaluée' : ok === 2 ? 'Compensée' : ok ? 'Validée' : 'Non validée'}
                         </td>
                       </tr>
                     ))}
@@ -82,7 +82,16 @@ export default async function VerifyPage({ params }: { params: Promise<{ token: 
                 <p>
                   <span className="text-[11px] uppercase text-slate-500 block">Moyenne générale</span>
                   <span className="font-black text-slate-800">{fmt(res.payload.m)}</span>
+                  {res.payload.pj ? (
+                    <span className="block text-[11px] text-slate-500">dont {res.payload.pj} point(s) de jury</span>
+                  ) : null}
                 </p>
+                {res.payload.dj && (
+                  <p>
+                    <span className="text-[11px] uppercase text-slate-500 block">Décision du jury</span>
+                    <span className="font-bold text-slate-800">{res.payload.dj}</span>
+                  </p>
+                )}
                 <p>
                   <span className="text-[11px] uppercase text-slate-500 block">Mention</span>
                   <span className="font-bold text-slate-800">{res.payload.me}</span>

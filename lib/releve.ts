@@ -1,6 +1,7 @@
 /**
  * Relevé officiel d'un semestre : disponible uniquement quand toutes les matières du semestre
- * (de la filière de l'étudiant) sont verrouillées après délibération.
+ * (de la filière de l'étudiant) sont verrouillées après délibération. Moyenne, crédits et décision
+ * viennent du même calcul LMD que la vue jury (lib/jury.ts), pour un seul chiffre officiel.
  */
 import connectToDatabase from './mongodb';
 import { User } from '@/models/User';
@@ -8,7 +9,9 @@ import { Group } from '@/models/Group';
 import { Matiere } from '@/models/Matiere';
 import { Note, VISIBLE_NOTE_FILTER } from '@/models/Note';
 import { getAgentConfig } from './agent-config';
-import { PASS_MARK, computeSubjectAverage, evaluationsOf, mentionFor } from './grade-utils';
+import { computeSubjectAverage, evaluationsOf, mentionFor } from './grade-utils';
+import { buildJuryBoard } from './jury';
+import { DECISION_LABELS } from './lmd';
 import type { TranscriptPayload } from './releve-signature';
 
 export type TranscriptBuild = { ok: true; payload: TranscriptPayload } | { ok: false; error: string; status: number };
@@ -47,23 +50,20 @@ export async function buildTranscript(etudiantId: string, semestre: string, now 
     .select('matiere type evaluation valeur absence')
     .lean();
 
-  let sum = 0;
-  let coef = 0;
-  let acquis = 0;
-  let requis = 0;
+  // Same LMD result as the jury view: UE averages weighted by credits, jury points, compensation.
+  const board = await buildJuryBoard(semestre);
+  const lmd = board.filieres.flatMap((f) => f.rows).find((r) => r.etudiantId === String(student._id));
+  const seuil = config.lmd.seuilValidation;
+
   const x: TranscriptPayload['x'] = matieres.map((m) => {
     const own = notes.filter((n) => String(n.matiere) === String(m._id));
     const avg = computeSubjectAverage(own, evaluationsOf(m), { rattrapage: config.rattrapage.regle });
-    const valide = avg !== null && avg >= PASS_MARK;
-    requis += m.credits;
-    if (valide) acquis += m.credits;
-    if (avg !== null) {
-      sum += avg * m.coefficient;
-      coef += m.coefficient;
-    }
-    return [m.code, m.nom, avg === null ? null : Number(avg.toFixed(2)), m.credits, valide ? 1 : 0];
+    const ue = lmd?.result.ues.find((u) => u.matieres.some((s) => s.matiereId === String(m._id)));
+    const ueAcquise = ue?.statut === 'validee' || ue?.statut === 'compensee';
+    const resultat: 0 | 1 | 2 = avg !== null && avg >= seuil ? 1 : avg !== null && ueAcquise ? 2 : 0;
+    return [m.code, m.nom, avg === null ? null : Number(avg.toFixed(2)), m.credits, resultat];
   });
-  const moyenne = coef > 0 ? Number((sum / coef).toFixed(2)) : null;
+  const moyenne = lmd?.result.moyenneFinale ?? null;
   const day = now.toISOString().slice(0, 10);
 
   return {
@@ -77,8 +77,10 @@ export async function buildTranscript(etudiantId: string, semestre: string, now 
       d: day,
       m: moyenne,
       me: moyenne === null ? '—' : mentionFor(moyenne),
-      c: [acquis, requis],
+      c: [lmd?.result.creditsAcquis ?? 0, lmd?.result.creditsTotal ?? matieres.reduce((a, m) => a + m.credits, 0)],
       x,
+      ...(lmd?.decision ? { dj: DECISION_LABELS[lmd.decision.decision] } : {}),
+      ...(lmd && lmd.result.pointsJury > 0 ? { pj: lmd.result.pointsJury } : {}),
     },
   };
 }

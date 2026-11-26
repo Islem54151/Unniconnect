@@ -7,6 +7,8 @@ import GradeReportView from '@/components/modules/GradeReportView';
 import GradeSimulator from '@/components/modules/GradeSimulator';
 import OfficialTranscripts from '@/components/modules/OfficialTranscripts';
 import { semestersOf } from '@/lib/releve';
+import { studentLmd } from '@/lib/jury';
+import { DECISION_LABELS } from '@/lib/lmd';
 import RevisionPlan from '@/components/modules/RevisionPlan';
 import StudentProgress from '@/components/modules/StudentProgress';
 import { progression, quartileOf, revisionPlan } from '@/lib/grade-analytics';
@@ -89,8 +91,40 @@ export default async function StudentGradesPage() {
     totalCoefficientsGeneral += m.coefficient;
   });
 
-  const moyenneGenerale = totalCoefficientsGeneral > 0 ? totalWeightedGeneral / totalCoefficientsGeneral : 0;
+  let moyenneGenerale = totalCoefficientsGeneral > 0 ? totalWeightedGeneral / totalCoefficientsGeneral : 0;
+
+  // Official figures: same LMD calculation as the jury view (UE averages weighted by their credits,
+  // jury points, compensation, capitalisation), so the transcript, the PDF and the jury agree.
+  const lmd = await studentLmd(session.id);
+  let decision: { label: string; admis: boolean } | null = null;
+  const compensees = new Set<string>();
+  if (lmd.length > 0) {
+    let s = 0;
+    let w = 0;
+    totalCreditsAcquis = 0;
+    totalCreditsRequis = 0;
+    for (const { row } of lmd) {
+      totalCreditsAcquis += row.result.creditsAcquis;
+      totalCreditsRequis += row.result.creditsTotal;
+      if (row.result.moyenneFinale !== null) {
+        s += row.result.moyenneFinale * row.result.creditsTotal;
+        w += row.result.creditsTotal;
+      }
+      for (const ue of row.result.ues) {
+        if (ue.statut === 'compensee' || ue.statut === 'validee') {
+          ue.matieres.filter((m) => m.moyenne !== null && m.moyenne < config.lmd.seuilValidation).forEach((m) => compensees.add(m.matiereId));
+        }
+      }
+    }
+    if (w > 0) moyenneGenerale = s / w;
+    const decided = lmd.filter((l) => l.row.decision);
+    if (decided.length === lmd.length) {
+      const last = decided[decided.length - 1].row;
+      decision = { label: DECISION_LABELS[last.decision!.decision], admis: last.result.admis };
+    }
+  }
   const mention = mentionFor(moyenneGenerale);
+  const matieresAffichees = matieresSummaries.map((m) => ({ ...m, compensee: compensees.has(m._id) }));
   const labelOf = (n: { matiere: unknown; evaluation?: string; type: string }) =>
     evaluationLabel(n.evaluation || n.type, evaluationsOf(matiereOf(n)));
 
@@ -182,7 +216,8 @@ export default async function StudentGradesPage() {
         studentName={user?.nom || session.nom}
         studentEmail={user?.email || session.email}
         groupName={userGroup?.nom ?? 'GL-4A'}
-        matieres={matieresSummaries}
+        matieres={matieresAffichees}
+        decision={decision}
         moyenneGenerale={Number(moyenneGenerale.toFixed(2))}
         mention={mention}
         totalCreditsAcquis={totalCreditsAcquis}
@@ -190,7 +225,7 @@ export default async function StudentGradesPage() {
       />
       <OfficialTranscripts semestres={await semestersOf(session.id)} />
       <GradeSimulator
-        matieres={matieresSummaries}
+        matieres={matieresAffichees}
         rattrapage={config.rattrapage}
         seuil={PASS_MARK}
       />

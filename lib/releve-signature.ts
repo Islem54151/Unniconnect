@@ -24,8 +24,12 @@ export interface TranscriptPayload {
   me: string;
   /** ECTS credits: [acquired, required]. */
   c: [number, number];
-  /** Subjects: [code, name, average or null, credits, validated (1) or not (0)]. */
-  x: [string, string, number | null, number, 0 | 1][];
+  /** Subjects: [code, name, average or null, credits, result: 1 validated, 2 compensated (LMD), 0 not validated]. */
+  x: [string, string, number | null, number, 0 | 1 | 2][];
+  /** Jury decision (label) once the deliberation recorded one. */
+  dj?: string;
+  /** Jury points added to the semester average. */
+  pj?: number;
 }
 
 const b64url = (buf: Buffer) => buf.toString('base64url');

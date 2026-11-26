@@ -37,6 +37,7 @@ const cols = [
 ] as const;
 
 const fmt = (n: number | null) => (n === null ? '—' : n.toFixed(2).replace('.', ','));
+const RESULTAT = { 0: 'Non validée', 1: 'Validée', 2: 'Compensée' } as const;
 
 export default function ReleveDocument({ p, qrDataUrl, verifyUrl }: { p: TranscriptPayload; qrDataUrl: string; verifyUrl: string }) {
   return (
@@ -93,7 +94,7 @@ export default function ReleveDocument({ p, qrDataUrl, verifyUrl }: { p: Transcr
                 <Text>{ects}</Text>
               </View>
               <View style={[s.cell, { width: cols[4].width }]}>
-                <Text style={{ color: ok ? '#138a55' : '#c4314b' }}>{moy === null ? 'Non évaluée' : ok ? 'Validée' : 'Non validée'}</Text>
+                <Text style={{ color: ok ? '#138a55' : '#c4314b' }}>{moy === null ? 'Non évaluée' : RESULTAT[ok]}</Text>
               </View>
             </View>
           ))}
@@ -101,9 +102,16 @@ export default function ReleveDocument({ p, qrDataUrl, verifyUrl }: { p: Transcr
 
         <View style={s.summary}>
           <View>
-            <Text style={s.label}>Moyenne générale</Text>
+            <Text style={s.label}>Moyenne générale (UE pondérées par les crédits)</Text>
             <Text style={[s.value, { fontSize: 14 }]}>{fmt(p.m)} / 20</Text>
+            {p.pj ? <Text style={s.sub}>dont {String(p.pj).replace('.', ',')} point(s) de jury</Text> : null}
           </View>
+          {p.dj ? (
+            <View>
+              <Text style={s.label}>Décision du jury</Text>
+              <Text style={s.value}>{p.dj}</Text>
+            </View>
+          ) : null}
           <View>
             <Text style={s.label}>Mention</Text>
             <Text style={s.value}>{p.me}</Text>

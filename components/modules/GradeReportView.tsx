@@ -24,6 +24,8 @@ interface MatiereGradeSummary {
   notes: SummaryNote[];
   moyenneMatiere: number;
   valide: boolean;
+  /** Below the pass mark but its UE is validated or compensated (LMD). */
+  compensee?: boolean;
 }
 
 interface Props {
@@ -35,6 +37,8 @@ interface Props {
   mention: string;
   totalCreditsAcquis: number;
   totalCreditsRequis: number;
+  /** Jury decision, once the deliberation recorded one for every semester. */
+  decision?: { label: string; admis: boolean } | null;
 }
 
 export default function GradeReportView({
@@ -46,6 +50,7 @@ export default function GradeReportView({
   mention,
   totalCreditsAcquis,
   totalCreditsRequis,
+  decision = null,
 }: Props) {
   const [aiSummary, setAiSummary] = useState<string | null>(null);
   const [loadingAI, setLoadingAI] = useState<boolean>(false);
@@ -57,7 +62,7 @@ export default function GradeReportView({
       if (res.success && res.summary) {
         setAiSummary(res.summary);
       }
-    } catch (err: any) {
+    } catch (err) {
       console.warn('AI summary error:', err);
     } finally {
       setLoadingAI(false);
@@ -151,7 +156,11 @@ export default function GradeReportView({
         <div className="bg-white border border-slate-200 rounded-2xl p-4 text-center">
           <span className="text-[11px] font-medium text-slate-500 uppercase tracking-wide">Statut Semestre</span>
           <div className="mt-1.5 flex items-center justify-center gap-1 font-bold text-xs sm:text-sm">
-            {pendingCount > 0 ? (
+            {decision ? (
+              <span className={`inline-flex items-center gap-1 ${decision.admis ? 'text-emerald-600' : 'text-rose-600'}`}>
+                {decision.admis ? <CheckCircle2 className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />} {decision.label}
+              </span>
+            ) : pendingCount > 0 ? (
               <span className="inline-flex items-center gap-1 text-slate-500" title={`${pendingCount} matière(s) sans note`}>
                 <Clock className="w-4 h-4" /> En cours
               </span>
@@ -242,7 +251,7 @@ export default function GradeReportView({
                   </td>
                   <td
                     className={`py-3.5 px-4 text-center font-bold text-sm ${
-                      st === 'pending' ? 'text-slate-400' : st === 'ok' ? 'text-[#03c9d7]' : 'text-rose-600'
+                      st === 'pending' ? 'text-slate-400' : st === 'ok' ? 'text-[#03c9d7]' : st === 'comp' ? 'text-cyan-700' : 'text-rose-600'
                     }`}
                   >
                     {st === 'pending' ? '—' : `${m.moyenneMatiere.toFixed(2)}/20`}
@@ -294,17 +303,19 @@ function slotsOf(m: MatiereGradeSummary) {
   return slots;
 }
 
-type Status = 'pending' | 'ok' | 'ko';
+type Status = 'pending' | 'ok' | 'comp' | 'ko';
 
 const STATUS: Record<Status, { label: string; badge: string; text: string }> = {
   pending: { label: 'En attente', badge: 'bg-slate-100 text-slate-500', text: 'text-slate-500' },
   ok: { label: 'Validée (≥10)', badge: 'bg-emerald-50 text-emerald-700', text: 'text-emerald-600' },
+  comp: { label: 'Compensée (UE)', badge: 'bg-cyan-50 text-cyan-800', text: 'text-cyan-700' },
   ko: { label: 'Non validée', badge: 'bg-rose-50 text-rose-700', text: 'text-rose-600' },
 };
 
 function subjectStatus(m: MatiereGradeSummary): Status {
   if (m.notes.length === 0) return 'pending';
-  return m.valide ? 'ok' : 'ko';
+  if (m.valide) return 'ok';
+  return m.compensee ? 'comp' : 'ko';
 }
 
 function GradeValue({ note }: { note?: Pick<SummaryNote, 'valeur' | 'absence' | 'commentaire'> }) {

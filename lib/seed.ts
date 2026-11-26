@@ -12,6 +12,10 @@ import { Absence } from '@/models/Absence';
 import { Justificatif } from '@/models/Justificatif';
 import { Annonce } from '@/models/Annonce';
 import { hashPassword } from './auth';
+import { Notification } from '@/models/Notification';
+import { AgentConfig } from '@/models/AgentConfig';
+import { invalidateAgentConfigCache } from './agent-config';
+import { runGradeAgentScan } from './grade-agent';
 
 export async function seedDatabase(force: boolean = false) {
   await connectToDatabase();
@@ -36,6 +40,8 @@ export async function seedDatabase(force: boolean = false) {
       Absence.deleteMany({}),
       Justificatif.deleteMany({}),
       Annonce.deleteMany({}),
+      Notification.deleteMany({}),
+      AgentConfig.deleteMany({}),
     ]);
   }
 
@@ -395,6 +401,11 @@ export async function seedDatabase(force: boolean = false) {
     priorite: 'normale',
     date: new Date('2026-11-02'),
   });
+
+  invalidateAgentConfigCache();
+  // Let the grade agent analyse the seeded grades so notifications exist from the start.
+  const agent = await runGradeAgentScan();
+  console.log(`[Seed] Grade agent created ${agent.created} notification(s).`);
 
   console.log('[Seed] Database successfully seeded with full academic dataset!');
   return { success: true, message: 'Base de données initialisée avec succès avec données réalistes !' };

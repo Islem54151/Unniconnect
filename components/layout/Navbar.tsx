@@ -5,6 +5,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { LogOut, User, Wifi, WifiOff, Bell } from 'lucide-react';
 import { logoutAction } from '@/app/(modules)/auth/actions';
+import NotificationBell from './NotificationBell';
 
 interface NavbarProps {
   user: {
@@ -95,6 +96,8 @@ export default function Navbar({ user }: NavbarProps) {
               </>
             )}
           </div>
+
+          <NotificationBell />
 
           {/* User Role Badge */}
           <div className="flex items-center gap-2">

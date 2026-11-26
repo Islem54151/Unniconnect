@@ -6,6 +6,8 @@ import { Justificatif } from '@/models/Justificatif';
 import { Absence } from '@/models/Absence';
 import { detectAtRiskStudentsAction } from '@/app/(modules)/ai/actions';
 import Link from 'next/link';
+import GradeAlertsPanel from '@/components/modules/GradeAlertsPanel';
+import { getNotificationsForUser } from '@/lib/notifications';
 import {
   ClipboardCheck,
   Award,
@@ -34,6 +36,10 @@ export default async function TeacherDashboard() {
   ]);
 
   const atRiskCount = riskResult.atRiskStudents?.length || 0;
+  const { items: gradeAlerts } = await getNotificationsForUser(session.id, {
+    limit: 6,
+    types: ['alerte_enseignant'],
+  });
 
   return (
     <div className="space-y-6">
@@ -157,6 +163,16 @@ export default async function TeacherDashboard() {
           <span className="text-xs text-slate-500 font-medium">Étudiants à risque IA</span>
         </Link>
       </div>
+
+      <GradeAlertsPanel
+        key={gradeAlerts.map((n) => `${n.id}:${n.lu}`).join('|')}
+        title="Alertes de l’Agent Notes"
+        subtitle="Étudiants de vos matières ayant obtenu une note inférieure à 10 ou en situation de rattrapage."
+        items={gradeAlerts}
+        emptyText="Aucune alerte de notes pour vos matières."
+        footerHref="/teacher/grades"
+        footerLabel="Notes & statistiques"
+      />
 
       {/* Two columns: Affectations and Upcoming Sessions */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

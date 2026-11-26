@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Award, Printer, Sparkles, CheckCircle2, AlertTriangle, FileText, ChevronRight } from 'lucide-react';
+import { Printer, Sparkles, CheckCircle2, AlertTriangle, MessageSquareQuote, Clock } from 'lucide-react';
 import { generateGradeSummaryAction } from '@/app/(modules)/ai/actions';
 
 interface MatiereGradeSummary {
@@ -58,6 +58,12 @@ export default function GradeReportView({
   };
 
   const isSemesterValidated = moyenneGenerale >= 10;
+  const pendingCount = matieres.filter((m) => m.notes.length === 0).length;
+  const comments = matieres.flatMap((m) =>
+    m.notes
+      .filter((n) => n.commentaire && n.commentaire.trim() !== '')
+      .map((n) => ({ matiere: m.nom, type: n.type, valeur: n.valeur, commentaire: n.commentaire as string }))
+  );
 
   return (
     <div className="space-y-6">
@@ -138,7 +144,11 @@ export default function GradeReportView({
         <div className="bg-white border border-slate-200 rounded-2xl p-4 text-center">
           <span className="text-[11px] font-medium text-slate-500 uppercase tracking-wide">Statut Semestre</span>
           <div className="mt-1.5 flex items-center justify-center gap-1 font-bold text-xs sm:text-sm">
-            {isSemesterValidated ? (
+            {pendingCount > 0 ? (
+              <span className="inline-flex items-center gap-1 text-slate-500" title={`${pendingCount} matière(s) sans note`}>
+                <Clock className="w-4 h-4" /> En cours
+              </span>
+            ) : isSemesterValidated ? (
               <span className="inline-flex items-center gap-1 text-emerald-600">
                 <CheckCircle2 className="w-4 h-4" /> Validé
               </span>
@@ -156,60 +166,38 @@ export default function GradeReportView({
         <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 px-1">
           Détail par Matière ({matieres.length})
         </h3>
-        {matieres.map((m) => (
-          <div
-            key={m._id}
-            className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <span className="text-[10px] font-mono font-bold text-slate-400 uppercase">{m.code}</span>
-                <h4 className="font-bold text-slate-800 text-sm leading-snug">{m.nom}</h4>
+        {matieres.map((m) => {
+          const st = subjectStatus(m);
+          return (
+            <div key={m._id} className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <span className="text-[10px] font-mono font-bold text-slate-400 uppercase">{m.code}</span>
+                  <h4 className="font-bold text-slate-800 text-sm leading-snug">{m.nom}</h4>
+                </div>
+                <span className={`text-xs px-2 py-0.5 rounded-full font-bold shrink-0 ${STATUS[st].badge}`}>
+                  {st === 'pending' ? '—' : `${m.moyenneMatiere.toFixed(2)}/20`}
+                </span>
               </div>
-              <span
-                className={`text-xs px-2 py-0.5 rounded-full font-bold shrink-0 ${
-                  m.valide ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
-                }`}
-              >
-                {m.moyenneMatiere.toFixed(2)}/20
-              </span>
-            </div>
 
-            <div className="grid grid-cols-3 gap-2 text-center text-xs bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-              <div>
-                <span className="text-[10px] text-slate-400 block">DS (30%)</span>
-                <span className="font-bold text-slate-700">
-                  {m.notes.find((n) => n.type === 'DS')?.valeur !== undefined
-                    ? `${m.notes.find((n) => n.type === 'DS')?.valeur}/20`
-                    : '-'}
-                </span>
+              <div className="grid grid-cols-3 gap-2 text-center text-xs bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                {EVALS.map((e) => (
+                  <div key={e.type}>
+                    <span className="text-[10px] text-slate-400 block">{e.label}</span>
+                    <GradeValue note={m.notes.find((n) => n.type === e.type)} />
+                  </div>
+                ))}
               </div>
-              <div>
-                <span className="text-[10px] text-slate-400 block">TP (20%)</span>
-                <span className="font-bold text-slate-700">
-                  {m.notes.find((n) => n.type === 'TP')?.valeur !== undefined
-                    ? `${m.notes.find((n) => n.type === 'TP')?.valeur}/20`
-                    : '-'}
-                </span>
-              </div>
-              <div>
-                <span className="text-[10px] text-slate-400 block">Examen (50%)</span>
-                <span className="font-bold text-slate-700">
-                  {m.notes.find((n) => n.type === 'examen')?.valeur !== undefined
-                    ? `${m.notes.find((n) => n.type === 'examen')?.valeur}/20`
-                    : '-'}
-                </span>
-              </div>
-            </div>
 
-            <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1">
-              <span>Coeff: {m.coefficient} • {m.credits} ECTS</span>
-              <span className={m.valide ? 'text-emerald-600 font-semibold' : 'text-rose-600 font-semibold'}>
-                {m.valide ? 'Validée' : 'Non Validée'}
-              </span>
+              <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1">
+                <span>
+                  Coeff: {m.coefficient} • {m.credits} ECTS
+                </span>
+                <span className={`font-semibold ${STATUS[st].text}`}>{STATUS[st].label}</span>
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Desktop View: Table */}
@@ -221,44 +209,41 @@ export default function GradeReportView({
               <th className="py-3 px-4">Matière</th>
               <th className="py-3 px-3 text-center">Coeff</th>
               <th className="py-3 px-3 text-center">Crédits</th>
-              <th className="py-3 px-3 text-center">DS (30%)</th>
-              <th className="py-3 px-3 text-center">TP (20%)</th>
-              <th className="py-3 px-3 text-center">Examen (50%)</th>
+              {EVALS.map((e) => (
+                <th key={e.type} className="py-3 px-3 text-center">
+                  {e.label}
+                </th>
+              ))}
               <th className="py-3 px-4 text-center">Moyenne</th>
               <th className="py-3 px-4 text-center">Validation</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {matieres.map((m) => {
-              const ds = m.notes.find((n) => n.type === 'DS');
-              const tp = m.notes.find((n) => n.type === 'TP');
-              const exam = m.notes.find((n) => n.type === 'examen');
-
+              const st = subjectStatus(m);
               return (
                 <tr key={m._id} className="hover:bg-slate-50/50 transition-colors">
                   <td className="py-3.5 px-4 font-mono font-bold text-slate-500">{m.code}</td>
                   <td className="py-3.5 px-4 font-semibold text-slate-800">{m.nom}</td>
                   <td className="py-3.5 px-3 text-center font-bold text-slate-700">{m.coefficient}</td>
                   <td className="py-3.5 px-3 text-center text-slate-600">{m.credits} ECTS</td>
-                  <td className="py-3.5 px-3 text-center text-slate-700">
-                    {ds ? `${ds.valeur}/20` : '-'}
-                  </td>
-                  <td className="py-3.5 px-3 text-center text-slate-700">
-                    {tp ? `${tp.valeur}/20` : '-'}
-                  </td>
-                  <td className="py-3.5 px-3 text-center text-slate-700">
-                    {exam ? `${exam.valeur}/20` : '-'}
-                  </td>
-                  <td className="py-3.5 px-4 text-center font-bold text-sm text-[#03c9d7]">
-                    {m.moyenneMatiere.toFixed(2)}/20
+                  {EVALS.map((e) => (
+                    <td key={e.type} className="py-3.5 px-3 text-center">
+                      <GradeValue note={m.notes.find((n) => n.type === e.type)} />
+                    </td>
+                  ))}
+                  <td
+                    className={`py-3.5 px-4 text-center font-bold text-sm ${
+                      st === 'pending' ? 'text-slate-400' : st === 'ok' ? 'text-[#03c9d7]' : 'text-rose-600'
+                    }`}
+                  >
+                    {st === 'pending' ? '—' : `${m.moyenneMatiere.toFixed(2)}/20`}
                   </td>
                   <td className="py-3.5 px-4 text-center">
                     <span
-                      className={`inline-flex items-center px-2.5 py-1 rounded-full font-semibold text-[11px] ${
-                        m.valide ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
-                      }`}
+                      className={`inline-flex items-center px-2.5 py-1 rounded-full font-semibold text-[11px] ${STATUS[st].badge}`}
                     >
-                      {m.valide ? 'Validée (≥10)' : 'Non validée'}
+                      {STATUS[st].label}
                     </span>
                   </td>
                 </tr>
@@ -267,6 +252,60 @@ export default function GradeReportView({
           </tbody>
         </table>
       </div>
+
+      {/* Teacher feedback attached to grades */}
+      {comments.length > 0 && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
+          <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+            <MessageSquareQuote className="w-4 h-4 text-[#03c9d7]" />
+            Commentaires de vos enseignants ({comments.length})
+          </h3>
+          <div className="space-y-2">
+            {comments.map((c, i) => (
+              <div key={i} className="p-3 rounded-xl bg-slate-50 border border-slate-100 text-xs space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-slate-800">
+                    {c.matiere} • {c.type === 'examen' ? 'Examen' : c.type}
+                  </span>
+                  <span className={`font-bold ${c.valeur >= 10 ? 'text-[#03c9d7]' : 'text-rose-600'}`}>{c.valeur}/20</span>
+                </div>
+                <p className="text-slate-600 italic">« {c.commentaire} »</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
+  );
+}
+
+const EVALS = [
+  { type: 'DS' as const, label: 'DS (30%)' },
+  { type: 'TP' as const, label: 'TP (20%)' },
+  { type: 'examen' as const, label: 'Examen (50%)' },
+];
+
+type Status = 'pending' | 'ok' | 'ko';
+
+const STATUS: Record<Status, { label: string; badge: string; text: string }> = {
+  pending: { label: 'En attente', badge: 'bg-slate-100 text-slate-500', text: 'text-slate-500' },
+  ok: { label: 'Validée (≥10)', badge: 'bg-emerald-50 text-emerald-700', text: 'text-emerald-600' },
+  ko: { label: 'Non validée', badge: 'bg-rose-50 text-rose-700', text: 'text-rose-600' },
+};
+
+function subjectStatus(m: MatiereGradeSummary): Status {
+  if (m.notes.length === 0) return 'pending';
+  return m.valide ? 'ok' : 'ko';
+}
+
+function GradeValue({ note }: { note?: { valeur: number; commentaire?: string } }) {
+  if (!note) return <span className="text-slate-300">-</span>;
+  return (
+    <span
+      className={`font-bold ${note.valeur < 10 ? 'text-rose-600' : 'text-slate-700'}`}
+      title={note.commentaire || undefined}
+    >
+      {note.valeur}/20
+    </span>
   );
 }

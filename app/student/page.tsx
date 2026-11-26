@@ -6,6 +6,9 @@ import { Note } from '@/models/Note';
 import { Absence } from '@/models/Absence';
 import { Annonce } from '@/models/Annonce';
 import Link from 'next/link';
+import GradeAlertsPanel from '@/components/modules/GradeAlertsPanel';
+import { getNotificationsForUser } from '@/lib/notifications';
+import { PASS_MARK, SimpleNote, computeSubjectAverage, requiredExamGrade } from '@/lib/grade-utils';
 import {
   Calendar,
   Award,
@@ -40,19 +43,33 @@ export default async function StudentDashboard() {
 
   const nextSeance = seances.find((s) => s.jour === currentDay) || seances[0];
 
-  // 2. Grades & General Average calculation
+  // 2. Grades: same rule as the transcript (DS 30% / TP 20% / Exam 50%, then subject coefficients)
   const notes = await Note.find({ etudiant: session.id }).populate('matiere');
-  let moyenneGenerale = 0;
-  if (notes.length > 0) {
-    let totalWeighted = 0;
-    let totalCoeff = 0;
-    notes.forEach((n) => {
-      const coeff = (n.matiere as any)?.coefficient || 1;
-      totalWeighted += n.valeur * coeff;
-      totalCoeff += coeff;
-    });
-    moyenneGenerale = totalCoeff > 0 ? totalWeighted / totalCoeff : 0;
-  }
+  const bySubject = new Map<string, { nom: string; coefficient: number; notes: SimpleNote[] }>();
+  notes.forEach((n) => {
+    const m = n.matiere as any;
+    if (!m?._id) return;
+    const key = m._id.toString();
+    if (!bySubject.has(key)) bySubject.set(key, { nom: m.nom, coefficient: m.coefficient || 1, notes: [] });
+    bySubject.get(key)!.notes.push({ type: n.type, valeur: n.valeur });
+  });
+
+  let totalWeighted = 0;
+  let totalCoeff = 0;
+  const subjectsBelow: { nom: string; moyenne: number; examNeeded: number | null }[] = [];
+  bySubject.forEach((s) => {
+    const avg = computeSubjectAverage(s.notes);
+    if (avg === null) return;
+    totalWeighted += avg * s.coefficient;
+    totalCoeff += s.coefficient;
+    if (avg < PASS_MARK) {
+      subjectsBelow.push({ nom: s.nom, moyenne: avg, examNeeded: requiredExamGrade(s.notes) });
+    }
+  });
+  const moyenneGenerale = totalCoeff > 0 ? totalWeighted / totalCoeff : 0;
+
+  // 2b. Alerts produced by the grade agent
+  const { items: gradeAlerts } = await getNotificationsForUser(session.id, { limit: 5 });
 
   // 3. Absences & 25% threshold check
   const absences = await Absence.find({ etudiant: session.id }).populate({
@@ -137,6 +154,42 @@ export default async function StudentDashboard() {
         </div>
       )}
 
+      {/* Grade alert banner: subjects currently below 10 */}
+      {subjectsBelow.length > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+              <Award className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="font-bold text-xs sm:text-sm text-amber-900">
+                {subjectsBelow.length} matière(s) sous la moyenne
+              </h3>
+              <p className="text-[11px] text-amber-800">
+                {subjectsBelow
+                  .map(
+                    (s) =>
+                      `${s.nom} (${s.moyenne.toFixed(2)}/20${
+                        s.examNeeded !== null
+                          ? s.examNeeded > 20
+                            ? ', rattrapage probable'
+                            : `, ${s.examNeeded}/20 requis à l’examen`
+                          : ''
+                      })`
+                  )
+                  .join(' • ')}
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/student/grades#simulateur"
+            className="self-end sm:self-center px-4 py-2 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white transition-colors shrink-0"
+          >
+            Simuler mon examen →
+          </Link>
+        </div>
+      )}
+
       {/* KPI Metrics */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <Link
@@ -201,6 +254,16 @@ export default async function StudentDashboard() {
           <span className="text-xs text-slate-500 font-medium">Chatbot 24/7 disponible</span>
         </Link>
       </div>
+
+      <GradeAlertsPanel
+        key={gradeAlerts.map((n) => `${n.id}:${n.lu}`).join('|')}
+        title="Alertes de l’Agent Notes"
+        subtitle="Notifications générées automatiquement à chaque nouvelle note."
+        items={gradeAlerts}
+        emptyText="Aucune alerte : vos résultats sont sous contrôle."
+        footerHref="/student/grades"
+        footerLabel="Mon relevé"
+      />
 
       {/* Two columns: Next session + Latest Announcements */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

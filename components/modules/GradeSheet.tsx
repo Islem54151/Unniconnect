@@ -1,0 +1,398 @@
+'use client';
+
+import { useMemo, useRef, useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
+import { ClipboardList, Save, Loader2, CheckCircle2, AlertTriangle, Bot, RotateCcw, Trash2 } from 'lucide-react';
+import { saveGradesBulkAction } from '@/app/(modules)/grades/actions';
+import type { BulkGradeResult } from '@/app/(modules)/grades/actions';
+
+type EvalType = 'DS' | 'TP' | 'examen';
+
+export interface SheetAffectation {
+  id: string;
+  matiereId: string;
+  matiereNom: string;
+  matiereCode: string;
+  groupeId: string;
+  groupeNom: string;
+}
+
+export interface SheetStudent {
+  id: string;
+  nom: string;
+  groupeId: string;
+}
+
+/** Existing grades keyed by `${etudiantId}:${matiereId}:${type}`. */
+export type ExistingGrades = Record<string, { valeur: number; commentaire: string }>;
+
+const TYPES: { value: EvalType; label: string }[] = [
+  { value: 'DS', label: 'DS (30%)' },
+  { value: 'TP', label: 'TP (20%)' },
+  { value: 'examen', label: 'Examen (50%)' },
+];
+
+function parse(raw: string): number | null {
+  if (raw.trim() === '') return null;
+  const v = Number(raw.trim().replace(',', '.'));
+  return Number.isFinite(v) && v >= 0 && v <= 20 ? v : NaN;
+}
+
+interface Props {
+  affectations: SheetAffectation[];
+  students: SheetStudent[];
+  existing: ExistingGrades;
+}
+
+export default function GradeSheet({ affectations, students, existing }: Props) {
+  const [affId, setAffId] = useState(affectations[0]?.id ?? '');
+  const [type, setType] = useState<EvalType>('DS');
+  // Kept here so the save summary survives the remount triggered by the refreshed data.
+  const [result, setResult] = useState<BulkGradeResult | null>(null);
+  const aff = affectations.find((a) => a.id === affId);
+
+  if (!aff) {
+    return <p className="text-xs text-slate-400">Aucune matière ne vous est affectée.</p>;
+  }
+
+  const rows = students.filter((s) => s.groupeId === aff.groupeId);
+  // Remount the body (fresh inputs) whenever the selection or the saved data changes.
+  const dataKey = rows
+    .map((s) => {
+      const e = existing[`${s.id}:${aff.matiereId}:${type}`];
+      return e ? `${e.valeur}|${e.commentaire}` : '-';
+    })
+    .join(',');
+
+  return (
+    <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm space-y-4">
+      <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+        <ClipboardList className="w-5 h-5 text-[#03c9d7]" />
+        <div>
+          <h2 className="text-sm sm:text-base font-bold text-slate-800">Feuille de saisie des notes</h2>
+          <p className="text-[11px] text-slate-500">
+            Saisissez les notes de tout un groupe puis enregistrez en une fois. Virgule acceptée (12,5), arrondi au quart
+            de point. Entrée = ligne suivante. Videz une case pour supprimer la note : une confirmation vous sera
+            demandée.
+          </p>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <label className="block">
+          <span className="block text-xs font-semibold text-slate-700 mb-1">Matière & groupe</span>
+          <select
+            value={affId}
+            onChange={(e) => {
+              setAffId(e.target.value);
+              setResult(null);
+            }}
+            className="w-full text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#03c9d7]"
+          >
+            {affectations.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.matiereNom} — {a.groupeNom}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div>
+          <span className="block text-xs font-semibold text-slate-700 mb-1">Type d’évaluation</span>
+          <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-xl">
+            {TYPES.map((t) => (
+              <button
+                key={t.value}
+                type="button"
+                onClick={() => {
+                  setType(t.value);
+                  setResult(null);
+                }}
+                className={`py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  type === t.value ? 'bg-white text-[#03c9d7] shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <SheetBody
+        key={`${aff.id}:${type}:${dataKey}`}
+        aff={aff}
+        type={type}
+        rows={rows}
+        existing={existing}
+        result={result}
+        setResult={setResult}
+      />
+    </section>
+  );
+}
+
+function SheetBody({
+  aff,
+  type,
+  rows,
+  existing,
+  result,
+  setResult,
+}: {
+  aff: SheetAffectation;
+  type: EvalType;
+  rows: SheetStudent[];
+  existing: ExistingGrades;
+  result: BulkGradeResult | null;
+  setResult: (r: BulkGradeResult | null) => void;
+}) {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  const inputs = useRef<(HTMLInputElement | null)[]>([]);
+
+  const initial = useMemo(
+    () =>
+      Object.fromEntries(
+        rows.map((s) => {
+          const e = existing[`${s.id}:${aff.matiereId}:${type}`];
+          return [s.id, { valeur: e ? String(e.valeur) : '', commentaire: e?.commentaire ?? '' }];
+        })
+      ) as Record<string, { valeur: string; commentaire: string }>,
+    [rows, existing, aff.matiereId, type]
+  );
+  const [values, setValues] = useState(initial);
+  const [confirming, setConfirming] = useState(false);
+
+  // Existing grades whose cell has been emptied: they will be deleted on save.
+  const deletions = rows.filter((s) => initial[s.id].valeur !== '' && values[s.id].valeur.trim() === '');
+
+  const dirtyIds = rows
+    .map((s) => s.id)
+    .filter((id) => values[id].valeur !== initial[id].valeur || values[id].commentaire !== initial[id].commentaire);
+  const invalidIds = rows.map((s) => s.id).filter((id) => Number.isNaN(parse(values[id].valeur)));
+
+  const filled = rows.map((s) => parse(values[s.id].valeur)).filter((v): v is number => v !== null && !Number.isNaN(v));
+  const avg = filled.length ? filled.reduce((a, b) => a + b, 0) / filled.length : null;
+  const below = filled.filter((v) => v < 10).length;
+
+  const update = (id: string, field: 'valeur' | 'commentaire', v: string) => {
+    setResult(null);
+    setConfirming(false);
+    setValues((prev) => ({ ...prev, [id]: { ...prev[id], [field]: v } }));
+  };
+
+  const requestSave = () => {
+    if (deletions.length > 0 && !confirming) {
+      setConfirming(true);
+      return;
+    }
+    save();
+  };
+
+  const save = () => {
+    setConfirming(false);
+    startTransition(async () => {
+      const res = await saveGradesBulkAction({
+        affectationId: aff.id,
+        type,
+        entries: dirtyIds.map((id) => ({ etudiant: id, ...values[id] })),
+      });
+      setResult(res);
+      if (res.created + res.updated + res.deleted > 0) router.refresh();
+    });
+  };
+
+  if (rows.length === 0) {
+    return <p className="text-xs text-slate-400 py-4 text-center">Aucun étudiant dans ce groupe.</p>;
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+        <span className="px-2 py-1 rounded-lg bg-slate-100 text-slate-600">
+          {filled.length}/{rows.length} notes saisies
+        </span>
+        {avg !== null && (
+          <span className="px-2 py-1 rounded-lg bg-teal-50 text-teal-800 font-semibold">
+            Moyenne du lot : {avg.toFixed(2)}/20
+          </span>
+        )}
+        {below > 0 && (
+          <span className="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 font-semibold">{below} note(s) &lt; 10</span>
+        )}
+        {dirtyIds.length > 0 && (
+          <span className="px-2 py-1 rounded-lg bg-amber-50 text-amber-800 font-semibold">
+            {dirtyIds.length} modification(s) non enregistrée(s)
+          </span>
+        )}
+      </div>
+
+      <div className="overflow-x-auto -mx-1">
+        <table className="w-full text-left text-xs min-w-[520px]">
+          <thead>
+            <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold uppercase text-[11px]">
+              <th className="py-2 px-3">Étudiant</th>
+              <th className="py-2 px-3 w-28">Note /20</th>
+              <th className="py-2 px-3">Commentaire</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {rows.map((s, i) => {
+              const v = values[s.id];
+              const parsed = parse(v.valeur);
+              const invalid = Number.isNaN(parsed);
+              const dirty = dirtyIds.includes(s.id);
+              const low = parsed !== null && !invalid && parsed < 10;
+              return (
+                <tr key={s.id} className={dirty ? 'bg-amber-50/40' : ''}>
+                  <td className="py-2 px-3 font-semibold text-slate-800">
+                    <span className="inline-flex items-center gap-1.5">
+                      {dirty && <span className="w-1.5 h-1.5 rounded-full bg-amber-500" title="Modifiée" />}
+                      {s.nom}
+                    </span>
+                  </td>
+                  <td className="py-2 px-3">
+                    <input
+                      ref={(el) => {
+                        inputs.current[i] = el;
+                      }}
+                      inputMode="decimal"
+                      value={v.valeur}
+                      placeholder="—"
+                      aria-label={`Note de ${s.nom}`}
+                      aria-invalid={invalid}
+                      onChange={(e) => update(s.id, 'valeur', e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          inputs.current[i + 1]?.focus();
+                        }
+                      }}
+                      className={`w-20 text-sm font-bold text-center rounded-lg border px-2 py-1.5 focus:outline-none focus:ring-2 ${
+                        invalid
+                          ? 'border-rose-400 bg-rose-50 text-rose-700 focus:ring-rose-400'
+                          : low
+                          ? 'border-rose-200 bg-white text-rose-600 focus:ring-[#03c9d7]'
+                          : 'border-slate-200 bg-white text-slate-800 focus:ring-[#03c9d7]'
+                      }`}
+                    />
+                  </td>
+                  <td className="py-2 px-3">
+                    <input
+                      value={v.commentaire}
+                      placeholder="Optionnel"
+                      aria-label={`Commentaire pour ${s.nom}`}
+                      onChange={(e) => update(s.id, 'commentaire', e.target.value)}
+                      className="w-full text-xs rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-[#03c9d7]"
+                    />
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      {result && <ResultBanner result={result} />}
+
+      {confirming && deletions.length > 0 && (
+        <div role="alertdialog" aria-labelledby="confirm-delete-title" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-900 space-y-3">
+          <p id="confirm-delete-title" className="flex items-center gap-2 font-bold text-sm">
+            <Trash2 className="w-4 h-4" /> Confirmer la suppression de {deletions.length} note(s)
+          </p>
+          <ul className="space-y-1">
+            {deletions.map((s) => (
+              <li key={s.id}>
+                <span className="font-semibold">{s.nom}</span> : {initial[s.id].valeur}/20 ({type === 'examen' ? 'Examen' : type})
+                sera supprimée
+              </li>
+            ))}
+          </ul>
+          {dirtyIds.length > deletions.length && (
+            <p>Les {dirtyIds.length - deletions.length} autre(s) modification(s) seront enregistrées en même temps.</p>
+          )}
+          <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setConfirming(false)}
+              className="min-h-[40px] px-4 py-2 rounded-xl font-semibold bg-white border border-rose-200 hover:bg-rose-100"
+            >
+              Revenir à la saisie
+            </button>
+            <button
+              type="button"
+              onClick={save}
+              disabled={pending}
+              className="min-h-[40px] px-4 py-2 rounded-xl font-semibold bg-rose-600 hover:bg-rose-700 text-white flex items-center justify-center gap-2 disabled:opacity-50"
+            >
+              {pending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+              Confirmer et enregistrer
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-end gap-2">
+        {dirtyIds.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              setValues(initial);
+              setResult(null);
+              setConfirming(false);
+            }}
+            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center gap-2"
+          >
+            <RotateCcw className="w-4 h-4" /> Annuler les modifications
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={requestSave}
+          disabled={pending || confirming || dirtyIds.length === 0 || invalidIds.length > 0}
+          className="min-h-[44px] px-5 py-2.5 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 bg-[#03c9d7] hover:bg-[#00b5b8] text-white shadow-md shadow-cyan-500/20 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {pending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+          {invalidIds.length > 0
+            ? 'Corrigez les notes invalides'
+            : `Enregistrer ${dirtyIds.length > 0 ? `(${dirtyIds.length})` : ''}`}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ResultBanner({ result }: { result: BulkGradeResult }) {
+  if (!result.success) {
+    return (
+      <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 flex gap-2">
+        <AlertTriangle className="w-4 h-4 shrink-0" /> {result.error}
+      </div>
+    );
+  }
+  const saved = result.created + result.updated;
+  return (
+    <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900 space-y-1" role="status">
+      <p className="flex items-center gap-2 font-semibold">
+        <CheckCircle2 className="w-4 h-4" />
+        {[
+          saved > 0 ? `${saved} note(s) enregistrée(s) (${result.created} nouvelle(s), ${result.updated} modifiée(s))` : '',
+          result.deleted > 0 ? `${result.deleted} note(s) supprimée(s)` : '',
+        ]
+          .filter(Boolean)
+          .join(' • ') || 'Aucune modification à enregistrer'}
+      </p>
+      {result.notifications > 0 && (
+        <p className="flex items-center gap-2 text-emerald-800">
+          <Bot className="w-4 h-4" /> Agent notes : {result.notifications} notification(s) envoyée(s) aux étudiants et
+          enseignants.
+        </p>
+      )}
+      {result.invalid.length > 0 && (
+        <p className="text-rose-700">
+          Ignorées : {result.invalid.map((i) => `${i.etudiant} (${i.raison})`).join(', ')}
+        </p>
+      )}
+    </div>
+  );
+}

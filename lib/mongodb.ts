@@ -1,17 +1,17 @@
 import mongoose from 'mongoose';
+import type { MongoMemoryServer, MongoMemoryReplSet } from 'mongodb-memory-server';
 
 interface MongooseCache {
   conn: typeof mongoose | null;
   promise: Promise<typeof mongoose> | null;
-  memoryServer?: any;
+  memoryServer?: MongoMemoryServer | MongoMemoryReplSet;
 }
 
 declare global {
-  // eslint-disable-next-line no-var
   var mongooseCache: MongooseCache | undefined;
 }
 
-let cached: MongooseCache = global.mongooseCache || { conn: null, promise: null };
+const cached: MongooseCache = global.mongooseCache || { conn: null, promise: null };
 
 if (!global.mongooseCache) {
   global.mongooseCache = cached;
@@ -28,25 +28,32 @@ export async function connectToDatabase(): Promise<typeof mongoose> {
       serverSelectionTimeoutMS: 3000,
     };
 
-    let uri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/uniconnectdb';
+    const uri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/uniconnectdb';
 
     cached.promise = (async () => {
       try {
         const m = await mongoose.connect(uri, opts);
         console.log(`[MongoDB] Connected to database: ${uri.replace(/\/\/.*@/, '//***@')}`);
         return m;
-      } catch (err: any) {
-        console.warn(`[MongoDB] Could not connect to ${uri}: ${err.message}. Initializing development in-memory MongoDB...`);
+      } catch (err) {
+        console.warn(`[MongoDB] Could not connect to ${uri}: ${(err as Error).message}. Initializing development in-memory MongoDB...`);
         try {
-          const { MongoMemoryServer } = await import('mongodb-memory-server');
+          const { MongoMemoryServer: MemoryServer, MongoMemoryReplSet: MemoryReplSet } = await import(
+            'mongodb-memory-server'
+          );
           if (!cached.memoryServer) {
-            cached.memoryServer = await MongoMemoryServer.create();
+            // A single-node replica set enables change streams (real-time notifications).
+            // Set MONGODB_MEMORY_REPLSET=false to use a standalone server (polling fallback).
+            cached.memoryServer =
+              process.env.MONGODB_MEMORY_REPLSET === 'false'
+                ? await MemoryServer.create()
+                : await MemoryReplSet.create({ replSet: { count: 1 } });
           }
-          const memoryUri = cached.memoryServer.getUri() + 'uniconnect';
+          const memoryUri = cached.memoryServer.getUri('uniconnect');
           console.log(`[MongoDB] In-memory MongoDB ready at ${memoryUri}`);
           const m = await mongoose.connect(memoryUri, opts);
           return m;
-        } catch (memErr: any) {
+        } catch (memErr) {
           console.error('[MongoDB] Failed to start in-memory MongoDB:', memErr);
           throw memErr;
         }

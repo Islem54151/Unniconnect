@@ -4,6 +4,7 @@ import { User } from '@/models/User';
 import { Note } from '@/models/Note';
 import { Matiere } from '@/models/Matiere';
 import GradeReportView from '@/components/modules/GradeReportView';
+import GradeSimulator from '@/components/modules/GradeSimulator';
 
 
 
@@ -62,6 +63,8 @@ export default async function StudentGradesPage() {
     if (m.valide) {
       totalCreditsAcquis += m.credits;
     }
+    // Subjects with no grade yet are not counted as 0 in the general average.
+    if (m.notes.length === 0) return;
     totalWeightedGeneral += m.moyenneMatiere * m.coefficient;
     totalCoefficientsGeneral += m.coefficient;
   });
@@ -87,6 +90,7 @@ export default async function StudentGradesPage() {
         totalCreditsAcquis={totalCreditsAcquis}
         totalCreditsRequis={totalCreditsRequis}
       />
+      <GradeSimulator matieres={matieresSummaries} />
     </div>
   );
 }

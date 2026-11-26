@@ -2,6 +2,7 @@ import connectToDatabase from './mongodb';
 import { AgentConfig, AgentConfigValues, AGENT_RULES, DEFAULT_AGENT_CONFIG } from '@/models/AgentConfig';
 import { validateAnomalyConfig } from './grade-anomalies';
 import { validateRiskConfig } from './grade-risk';
+import { validateLmdConfig } from './lmd';
 
 const CACHE_MS = 30_000;
 let cache: { value: AgentConfigValues; at: number } | null = null;
@@ -28,6 +29,7 @@ function toValues(doc: Partial<AgentConfigValues> | null | undefined): AgentConf
     },
     reclamations: { ...DEFAULT_AGENT_CONFIG.reclamations, ...(doc?.reclamations ?? {}) },
     rattrapage: { ...DEFAULT_AGENT_CONFIG.rattrapage, ...(doc?.rattrapage ?? {}) },
+    lmd: { ...DEFAULT_AGENT_CONFIG.lmd, ...(doc?.lmd ?? {}) },
   };
 }
 
@@ -79,5 +81,7 @@ export function validateAgentConfig(v: AgentConfigValues): AgentConfigValidation
     errors.push('La longueur minimale du motif de réclamation doit être un entier entre 0 et 500.');
   }
   if (!['remplace', 'maximum'].includes(v.rattrapage.regle)) errors.push('Règle de rattrapage inconnue.');
+  errors.push(...validateLmdConfig(v.lmd));
+  if (!(v.lmd.pointsJuryMax >= 0 && v.lmd.pointsJuryMax <= 5)) errors.push('Le maximum de points de jury doit être entre 0 et 5.');
   return { ok: errors.length === 0, errors };
 }

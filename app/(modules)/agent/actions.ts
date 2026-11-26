@@ -68,6 +68,16 @@ export async function saveAgentConfigAction(
       sessionOuverte: formData.get('rattrapage_sessionOuverte') === 'on',
       regle: formData.get('rattrapage_regle') === 'maximum' ? 'maximum' : 'remplace',
     },
+    lmd: {
+      seuilValidation: num(formData, 'lmd_seuilValidation'),
+      compensationIntraUE: formData.get('lmd_compensationIntraUE') === 'on',
+      compensationInterUE: formData.get('lmd_compensationInterUE') === 'on',
+      noteMinUE: num(formData, 'lmd_noteMinUE'),
+      capitalisation: formData.get('lmd_capitalisation') === 'on',
+      fourchetteBasse: num(formData, 'lmd_fourchetteBasse'),
+      fourchetteHaute: num(formData, 'lmd_fourchetteHaute'),
+      pointsJuryMax: num(formData, 'lmd_pointsJuryMax'),
+    },
   };
 
   const check = validateAgentConfig(values);

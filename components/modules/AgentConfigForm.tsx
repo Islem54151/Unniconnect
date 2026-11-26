@@ -63,7 +63,27 @@ const RISK_FIELDS: {
   { name: 'semainesReference', label: 'Semaines de référence', help: 'Sert à estimer le nombre de séances tenues (le module présence n’enregistre que les absences).', step: '1', min: '1', max: '30' },
 ];
 
-const IDLE: AgentConfigFormState ={ status: 'idle', message: '', errors: [] };
+const LMD_TOGGLES: { name: 'compensationIntraUE' | 'compensationInterUE' | 'capitalisation'; label: string; help: string }[] = [
+  { name: 'compensationIntraUE', label: 'Compensation dans une UE', help: 'Une UE est validée si sa moyenne atteint le seuil, même avec une matière en dessous.' },
+  { name: 'compensationInterUE', label: 'Compensation entre UE', help: 'Le semestre est admis si sa moyenne atteint le seuil et qu’aucune UE n’est sous la note minimale.' },
+  { name: 'capitalisation', label: 'Capitalisation des crédits', help: 'Une UE validée garde ses crédits même si le semestre n’est pas admis.' },
+];
+
+const LMD_FIELDS: {
+  name: 'seuilValidation' | 'noteMinUE' | 'fourchetteBasse' | 'fourchetteHaute' | 'pointsJuryMax';
+  label: string;
+  help: string;
+  step: string;
+  max: string;
+}[] = [
+  { name: 'seuilValidation', label: 'Seuil de validation', help: 'Moyenne requise pour valider une UE ou le semestre.', step: '0.25', max: '20' },
+  { name: 'noteMinUE', label: 'Note minimale d’UE (éliminatoire)', help: 'Sous cette moyenne, une UE ne peut pas être compensée.', step: '0.25', max: '20' },
+  { name: 'pointsJuryMax', label: 'Points de jury maximum', help: 'Points que le jury peut ajouter à la moyenne du semestre.', step: '0.05', max: '5' },
+  { name: 'fourchetteBasse', label: 'Cas limite : à partir de', help: 'Début de la fourchette mise en évidence pour le jury.', step: '0.05', max: '20' },
+  { name: 'fourchetteHaute', label: 'Cas limite : jusqu’à (exclu)', help: 'Fin de la fourchette (par défaut 10).', step: '0.05', max: '20' },
+];
+
+const IDLE: AgentConfigFormState = { status: 'idle', message: '', errors: [] };
 
 const inputCls =
   'w-full text-sm bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#03c9d7]';
@@ -228,6 +248,52 @@ export default function AgentConfigForm({ config, smtpConfigured, dernierEnvoi, 
                   max={f.max}
                   required
                   defaultValue={config.risque[f.name]}
+                  className={inputCls}
+                />
+                <span className="block text-[11px] text-slate-500 mt-1">{f.help}</span>
+              </label>
+            ))}
+          </div>
+        </section>
+
+        <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm space-y-4">
+          <div className="border-b border-slate-100 pb-3 space-y-1">
+            <h2 className="text-sm sm:text-base font-bold text-slate-800">Règles de délibération (LMD)</h2>
+            <p className="text-[11px] text-slate-500">
+              Utilisées par la vue jury : moyenne d’UE pondérée par les coefficients, moyenne du semestre pondérée par
+              les crédits des UE.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {LMD_TOGGLES.map((t) => (
+              <label key={t.name} htmlFor={`lmd_${t.name}`} className="flex items-start gap-3 p-3 rounded-xl border border-slate-100 bg-slate-50/60 cursor-pointer">
+                <input
+                  id={`lmd_${t.name}`}
+                  name={`lmd_${t.name}`}
+                  type="checkbox"
+                  defaultChecked={config.lmd[t.name]}
+                  className="mt-0.5 w-4 h-4 accent-[#03c9d7]"
+                />
+                <span>
+                  <span className="block text-xs font-bold text-slate-800">{t.label}</span>
+                  <span className="block text-[11px] text-slate-500">{t.help}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            {LMD_FIELDS.map((f) => (
+              <label key={f.name} className="block" htmlFor={`lmd_${f.name}`}>
+                <span className="block text-xs font-semibold text-slate-700 mb-1">{f.label}</span>
+                <input
+                  id={`lmd_${f.name}`}
+                  name={`lmd_${f.name}`}
+                  type="number"
+                  step={f.step}
+                  min="0"
+                  max={f.max}
+                  required
+                  defaultValue={config.lmd[f.name]}
                   className={inputCls}
                 />
                 <span className="block text-[11px] text-slate-500 mt-1">{f.help}</span>

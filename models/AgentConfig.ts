@@ -2,6 +2,7 @@ import mongoose, { Schema, Document, Model } from 'mongoose';
 import type { AnomalyConfig } from '@/lib/grade-anomalies';
 import type { RiskConfig } from '@/lib/grade-risk';
 import type { RattrapageRegle } from '@/lib/grade-utils';
+import type { LmdConfig } from '@/lib/lmd';
 
 /** Rules of the grade agent that can be switched on or off by the admin. */
 export const AGENT_RULES = [
@@ -30,6 +31,8 @@ export interface AgentConfigValues {
   reclamations: { motifMin: number };
   /** Resit session: while open, teachers enter resit grades and the simulator switches to resit mode. */
   rattrapage: { sessionOuverte: boolean; regle: RattrapageRegle };
+  /** Deliberation rules (LMD), see lib/lmd.ts. */
+  lmd: LmdConfig & { pointsJuryMax: number };
 }
 
 export const DEFAULT_AGENT_CONFIG: AgentConfigValues = {
@@ -74,6 +77,16 @@ export const DEFAULT_AGENT_CONFIG: AgentConfigValues = {
   },
   reclamations: { motifMin: 10 },
   rattrapage: { sessionOuverte: false, regle: 'remplace' },
+  lmd: {
+    seuilValidation: 10,
+    compensationIntraUE: true,
+    compensationInterUE: true,
+    noteMinUE: 7,
+    capitalisation: true,
+    fourchetteBasse: 9.75,
+    fourchetteHaute: 10,
+    pointsJuryMax: 1,
+  },
 };
 
 export interface IAgentConfig extends Document, AgentConfigValues {
@@ -128,6 +141,15 @@ const AgentConfigSchema = new Schema<IAgentConfig>(
           sessionOuverte: { type: Boolean, default: false },
           regle: { type: String, enum: ['remplace', 'maximum'], default: 'remplace' },
         },
+        { _id: false }
+      ),
+      default: () => ({}),
+    },
+    lmd: {
+      type: new Schema(
+        Object.fromEntries(
+          Object.entries(DEFAULT_AGENT_CONFIG.lmd).map(([k, v]) => [k, { type: typeof v === 'boolean' ? Boolean : Number, default: v }])
+        ),
         { _id: false }
       ),
       default: () => ({}),

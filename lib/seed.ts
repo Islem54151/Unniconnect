@@ -17,6 +17,8 @@ import { AgentConfig } from '@/models/AgentConfig';
 import { NoteHistory } from '@/models/NoteHistory';
 import { RiskScore } from '@/models/RiskScore';
 import { Reclamation } from '@/models/Reclamation';
+import { UniteEnseignement } from '@/models/UniteEnseignement';
+import { DecisionJury } from '@/models/DecisionJury';
 import { invalidateAgentConfigCache } from './agent-config';
 import { runGradeAgentScan } from './grade-agent';
 
@@ -46,6 +48,8 @@ export async function seedDatabase(force: boolean = false) {
       Notification.deleteMany({}),
       RiskScore.deleteMany({}),
       Reclamation.deleteMany({}),
+      UniteEnseignement.deleteMany({}),
+      DecisionJury.deleteMany({}),
       AgentConfig.deleteMany({}),
       NoteHistory.deleteMany({}),
     ]);
@@ -300,6 +304,25 @@ export async function seedDatabase(force: boolean = false) {
     typeSeance: 'TD',
   });
 
+  // UE du semestre S1 (délibération LMD) : moyenne d'UE pondérée par les coefficients,
+  // moyenne du semestre pondérée par les crédits des UE.
+  const ueDev = await UniteEnseignement.create({
+    code: 'GL-UE1',
+    nom: 'Développement logiciel',
+    semestre: 'S1',
+    filiere: filiereGL._id,
+    credits: 11,
+  });
+  const ueAlgoIA = await UniteEnseignement.create({
+    code: 'GL-UE2',
+    nom: 'Algorithmique et intelligence artificielle',
+    semestre: 'S1',
+    filiere: filiereGL._id,
+    credits: 9,
+  });
+  await Matiere.updateMany({ _id: { $in: [matWeb._id, matNoSQL._id] } }, { $set: { ue: ueDev._id } });
+  await Matiere.updateMany({ _id: { $in: [matAlgo._id, matIA._id] } }, { $set: { ue: ueAlgoIA._id } });
+
   // 9. Notes
   // Ali (très bon étudiant)
   await Note.create({ valeur: 16.5, type: 'DS', etudiant: studentAli._id, matiere: matWeb._id });
@@ -325,6 +348,10 @@ export async function seedDatabase(force: boolean = false) {
   // Nour (moyenne)
   await Note.create({ valeur: 11.5, type: 'DS', etudiant: studentNour._id, matiere: matWeb._id });
   await Note.create({ valeur: 12.0, type: 'TP', etudiant: studentNour._id, matiere: matWeb._id });
+  // Cas limite pour le jury : Algorithmique 7,5 → semestre (11,7 × 11 + 7,5 × 9) / 20 = 9,81.
+  await Note.create({ valeur: 7.5, type: 'DS', etudiant: studentNour._id, matiere: matAlgo._id });
+  await Note.create({ valeur: 7.5, type: 'DS', evaluation: 'DS2', etudiant: studentNour._id, matiere: matAlgo._id });
+  await Note.create({ valeur: 7.5, type: 'examen', etudiant: studentNour._id, matiere: matAlgo._id });
 
   // Lot en brouillon (démo publication) : DS de NoSQL saisi par Pr. Dupont, pas encore publié.
   // Invisible pour les étudiants ; sa publication déclenche l'agent (Nour < 10, Sarah ≥ 16).

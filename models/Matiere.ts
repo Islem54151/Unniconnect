@@ -12,6 +12,8 @@ export interface IMatiere extends Document {
   verrouillee: boolean;
   /** Evaluation scheme (empty = default DS 30 % / TP 20 % / Examen 50 %). */
   evaluations: EvaluationDef[];
+  /** Teaching unit (UE). Without UE, the subject counts as its own UE in the deliberation. */
+  ue: mongoose.Types.ObjectId | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -43,6 +45,7 @@ const MatiereSchema = new Schema<IMatiere>(
       ],
       default: [],
     },
+    ue: { type: Schema.Types.ObjectId, ref: 'UniteEnseignement', default: null },
   },
   { timestamps: true }
 );

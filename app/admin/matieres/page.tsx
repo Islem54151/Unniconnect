@@ -12,6 +12,8 @@ import {
 } from '@/app/(modules)/matieres/actions';
 import SubmitButton from '@/components/ui/SubmitButton';
 import EvaluationsEditor, { type EditorMatiere } from '@/components/modules/EvaluationsEditor';
+import UEManager, { type UEItem, type UEMatiere } from '@/components/modules/UEManager';
+import { UniteEnseignement } from '@/models/UniteEnseignement';
 import { Note } from '@/models/Note';
 import { evaluationsOf } from '@/lib/grade-utils';
 import { BookOpen, UserCheck, Plus, Trash2, Award, Clock } from 'lucide-react';
@@ -39,6 +41,26 @@ export default async function AdminMatieresPage() {
     verrouillee: Boolean(m.verrouillee),
     evaluations: evaluationsOf(m).map((e) => ({ code: e.code, type: e.type, libelle: e.libelle, poids: e.poids })),
     codesUtilises: codesParMatiere.find((c) => String(c._id) === m._id.toString())?.codes ?? [],
+  }));
+
+  const ueDocs = await UniteEnseignement.find().sort({ semestre: 1, code: 1 }).lean();
+  const ueItems: UEItem[] = ueDocs.map((u) => ({
+    id: String(u._id),
+    code: u.code,
+    nom: u.nom,
+    semestre: u.semestre,
+    filiereId: String(u.filiere),
+    credits: u.credits,
+  }));
+  const ueMatieres: UEMatiere[] = matieres.map((m) => ({
+    id: m._id.toString(),
+    code: m.code,
+    nom: m.nom,
+    semestre: m.semestre,
+    filiereId: String((m.filiere as unknown as { _id?: unknown })?._id ?? m.filiere),
+    credits: m.credits,
+    ueId: m.ue ? String(m.ue) : null,
+    verrouillee: Boolean(m.verrouillee),
   }));
 
   async function handleCreateMatiere(formData: FormData) {
@@ -308,6 +330,12 @@ export default async function AdminMatieresPage() {
       </section>
 
       <EvaluationsEditor matieres={editorMatieres} />
+
+      <UEManager
+        ues={ueItems}
+        matieres={ueMatieres}
+        filieres={filieres.map((fi) => ({ id: fi._id.toString(), nom: fi.nom }))}
+      />
     </div>
   );
 }

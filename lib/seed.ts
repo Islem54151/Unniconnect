@@ -313,7 +313,8 @@ export async function seedDatabase(force: boolean = false) {
 
   // Lot en brouillon (démo publication) : DS de NoSQL saisi par Pr. Dupont, pas encore publié.
   // Invisible pour les étudiants ; sa publication déclenche l'agent (Nour < 10, Sarah ≥ 16).
-  await Note.create({ valeur: 14.0, type: 'DS', statut: 'brouillon', etudiant: studentAli._id, matiere: matNoSQL._id });
+  // Ali : 1,75 au lieu de 17,5 (erreur de virgule) : l'analyse d'anomalies le signale avant publication.
+  await Note.create({ valeur: 1.75, type: 'DS', statut: 'brouillon', etudiant: studentAli._id, matiere: matNoSQL._id });
   await Note.create({ valeur: 8.5, type: 'DS', statut: 'brouillon', etudiant: studentNour._id, matiere: matNoSQL._id });
   await Note.create({ valeur: 16.5, type: 'DS', statut: 'brouillon', etudiant: studentSarah._id, matiere: matNoSQL._id });
 

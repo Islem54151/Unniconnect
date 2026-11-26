@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
+import type { AnomalyConfig } from '@/lib/grade-anomalies';
 
 /** Rules of the grade agent that can be switched on or off by the admin. */
 export const AGENT_RULES = [
@@ -21,6 +22,7 @@ export interface AgentConfigValues {
   digestActif: boolean;
   /** Hour of the day (0–23, server time) when the daily critical-alert email is sent. */
   digestHeure: number;
+  anomalies: AnomalyConfig;
 }
 
 export const DEFAULT_AGENT_CONFIG: AgentConfigValues = {
@@ -39,6 +41,15 @@ export const DEFAULT_AGENT_CONFIG: AgentConfigValues = {
   },
   digestActif: true,
   digestHeure: 7,
+  anomalies: {
+    actif: true,
+    ecartTypeMax: 2,
+    minNotesEcartType: 5,
+    ecartTypePlancher: 1,
+    uniformeMin: 3,
+    virguleTolerance: 1,
+    sautMax: 10,
+  },
 };
 
 export interface IAgentConfig extends Document, AgentConfigValues {
@@ -47,6 +58,10 @@ export interface IAgentConfig extends Document, AgentConfigValues {
   digestDernierEnvoi: Date | null;
   updatedAt: Date;
 }
+
+const anomaliesShape = Object.fromEntries(
+  Object.entries(DEFAULT_AGENT_CONFIG.anomalies).map(([k, v]) => [k, { type: typeof v === 'boolean' ? Boolean : Number, default: v }])
+);
 
 const reglesShape = Object.fromEntries(
   AGENT_RULES.map((r) => [r, { type: Boolean, default: DEFAULT_AGENT_CONFIG.regles[r] }])
@@ -62,6 +77,7 @@ const AgentConfigSchema = new Schema<IAgentConfig>(
     regles: { type: new Schema(reglesShape, { _id: false }), default: () => ({}) },
     digestActif: { type: Boolean, default: DEFAULT_AGENT_CONFIG.digestActif },
     digestHeure: { type: Number, default: DEFAULT_AGENT_CONFIG.digestHeure, min: 0, max: 23 },
+    anomalies: { type: new Schema(anomaliesShape, { _id: false }), default: () => ({}) },
     digestDernierEnvoi: { type: Date, default: null },
   },
   { timestamps: true }

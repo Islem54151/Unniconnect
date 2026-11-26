@@ -5,6 +5,7 @@ import { Save, Loader2, Mail, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { saveAgentConfigAction, sendDigestNowAction } from '@/app/(modules)/agent/actions';
 import type { AgentConfigFormState } from '@/app/(modules)/agent/actions';
 import type { AgentConfigValues, AgentRule } from '@/models/AgentConfig';
+import type { AnomalyConfig } from '@/lib/grade-anomalies';
 
 const RULE_LABELS: Record<AgentRule, { titre: string; detail: string }> = {
   noteFaible: { titre: 'Note insuffisante', detail: 'Note sous le seuil « insuffisant » (critique sous le seuil critique).' },
@@ -15,6 +16,22 @@ const RULE_LABELS: Record<AgentRule, { titre: string; detail: string }> = {
   matiereValidee: { titre: 'Moyenne remontée', detail: 'La moyenne de la matière repasse au-dessus du seuil.' },
   copieEnseignants: { titre: 'Copie aux enseignants', detail: 'Les alertes « note insuffisante » et « rattrapage » sont copiées aux enseignants.' },
 };
+
+const ANOMALY_FIELDS: {
+  name: Exclude<keyof AnomalyConfig, 'actif'>;
+  label: string;
+  help: string;
+  step: string;
+  min: string;
+  max: string;
+}[] = [
+  { name: 'ecartTypeMax', label: 'Écart à la moyenne du groupe (écarts-types)', help: 'Une note plus éloignée que ce nombre d’écarts-types est signalée.', step: '0.1', min: '0.1', max: '10' },
+  { name: 'minNotesEcartType', label: 'Taille minimale du lot', help: 'Nombre de notes à partir duquel l’écart-type est utilisé.', step: '1', min: '3', max: '200' },
+  { name: 'ecartTypePlancher', label: 'Écart-type minimal (points)', help: 'Évite de signaler de petits écarts quand les autres notes sont presque identiques.', step: '0.25', min: '0.25', max: '10' },
+  { name: 'uniformeMin', label: 'Groupe avec la même note (à partir de)', help: 'Nombre minimal de notes identiques pour un groupe complet.', step: '1', min: '2', max: '200' },
+  { name: 'virguleTolerance', label: 'Tolérance erreur de virgule (points)', help: 'Écart admis entre la note divisée par 10 et la moyenne habituelle de l’étudiant.', step: '0.25', min: '0.25', max: '5' },
+  { name: 'sautMax', label: 'Écart avec l’évaluation précédente (points)', help: 'Au-delà, la note est signalée.', step: '0.5', min: '1', max: '20' },
+];
 
 const IDLE: AgentConfigFormState = { status: 'idle', message: '', errors: [] };
 
@@ -86,6 +103,44 @@ export default function AgentConfigForm({ config, smtpConfigured, dernierEnvoi, 
                   <span className="block text-xs font-bold text-slate-800">{RULE_LABELS[r].titre}</span>
                   <span className="block text-[11px] text-slate-500">{RULE_LABELS[r].detail}</span>
                 </span>
+              </label>
+            ))}
+          </div>
+        </section>
+
+        <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm space-y-4">
+          <div className="border-b border-slate-100 pb-3 space-y-1">
+            <h2 className="text-sm sm:text-base font-bold text-slate-800">Détection d’anomalies de saisie</h2>
+            <p className="text-[11px] text-slate-500">
+              Avant chaque publication, les notes suspectes sont signalées à l’enseignant, qui doit les confirmer.
+            </p>
+          </div>
+          <label htmlFor="anomalies_actif" className="flex items-center gap-3 text-xs font-semibold text-slate-700">
+            <input
+              id="anomalies_actif"
+              name="anomalies_actif"
+              type="checkbox"
+              defaultChecked={config.anomalies.actif}
+              className="w-4 h-4 accent-[#03c9d7]"
+            />
+            Analyser les lots avant publication
+          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {ANOMALY_FIELDS.map((f) => (
+              <label key={f.name} className="block" htmlFor={`anomalies_${f.name}`}>
+                <span className="block text-xs font-semibold text-slate-700 mb-1">{f.label}</span>
+                <input
+                  id={`anomalies_${f.name}`}
+                  name={`anomalies_${f.name}`}
+                  type="number"
+                  step={f.step}
+                  min={f.min}
+                  max={f.max}
+                  required
+                  defaultValue={config.anomalies[f.name] as number}
+                  className={inputCls}
+                />
+                <span className="block text-[11px] text-slate-500 mt-1">{f.help}</span>
               </label>
             ))}
           </div>

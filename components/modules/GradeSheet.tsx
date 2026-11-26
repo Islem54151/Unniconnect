@@ -14,6 +14,7 @@ import {
   Send,
   Lock,
   FileClock,
+  ShieldAlert,
 } from 'lucide-react';
 import { publishLotAction, saveGradesBulkAction } from '@/app/(modules)/grades/actions';
 import type { BulkGradeResult } from '@/app/(modules)/grades/actions';
@@ -192,6 +193,15 @@ function SheetBody({
   );
   const [values, setValues] = useState(initial);
   const [confirming, setConfirming] = useState<SaveMode | null>(null);
+  // Publication blocked by suspicious grades: which action to replay once they are confirmed.
+  const [anomalyAction, setAnomalyAction] = useState<{ kind: 'save'; mode: SaveMode } | { kind: 'lot' } | null>(null);
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+
+  // Flags shown on a row only while the cell still holds the value that was analysed.
+  const anomaliesFor = (id: string) => {
+    const v = parse(values[id].valeur);
+    return (result?.anomalies ?? []).filter((a) => a.etudiantId === id && a.valeur === v);
+  };
 
   const isLocked = (id: string) => aff.verrouillee || existingFor(id)?.statut === 'verrouillee';
 
@@ -211,6 +221,7 @@ function SheetBody({
   const update = (id: string, field: 'valeur' | 'commentaire', v: string) => {
     setResult(null);
     setConfirming(null);
+    setAnomalyAction(null);
     setValues((prev) => ({ ...prev, [id]: { ...prev[id], [field]: v } }));
   };
 
@@ -222,33 +233,53 @@ function SheetBody({
     save(mode);
   };
 
-  const save = (mode: SaveMode) => {
+  const handleResult = (res: BulkGradeResult, action: { kind: 'save'; mode: SaveMode } | { kind: 'lot' }) => {
+    setResult(res);
+    if (res.needsConfirmation) {
+      setAnomalyAction(action);
+      setChecked(new Set());
+      return;
+    }
+    setAnomalyAction(null);
+    if (res.created + res.updated + res.deleted + res.published > 0) router.refresh();
+  };
+
+  const save = (mode: SaveMode, confirmedAnomalies: string[] = []) => {
     setConfirming(null);
     startTransition(async () => {
       const res = await saveGradesBulkAction({
         affectationId: aff.id,
         type,
         mode,
+        confirmedAnomalies,
         entries: dirtyIds.map((id) => ({ etudiant: id, ...values[id] })),
       });
-      setResult(res);
-      if (res.created + res.updated + res.deleted > 0) router.refresh();
+      handleResult(res, { kind: 'save', mode });
     });
   };
 
-  const publishLot = () => {
+  const publishLot = (confirmedAnomalies: string[] = []) => {
     startTransition(async () => {
-      const res = await publishLotAction({ affectationId: aff.id, type });
-      setResult(res);
-      if (res.published > 0) router.refresh();
+      const res = await publishLotAction({ affectationId: aff.id, type, confirmedAnomalies });
+      handleResult(res, { kind: 'lot' });
     });
   };
+
+  const confirmAnomaliesAndPublish = () => {
+    if (!anomalyAction) return;
+    const keys = [...checked];
+    if (anomalyAction.kind === 'lot') publishLot(keys);
+    else save(anomalyAction.mode, keys);
+  };
+
+  const blockingAnomalies = anomalyAction && result?.needsConfirmation ? result.anomalies : [];
 
   if (rows.length === 0) {
     return <p className="text-xs text-slate-400 py-4 text-center">Aucun étudiant dans ce groupe.</p>;
   }
 
-  const canSave = !pending && confirming === null && dirtyIds.length > 0 && invalidIds.length === 0;
+  const canSave =
+    !pending && confirming === null && anomalyAction === null && dirtyIds.length > 0 && invalidIds.length === 0;
 
   return (
     <div className="space-y-3">
@@ -295,13 +326,20 @@ function SheetBody({
               const low = parsed !== null && !invalid && parsed < 10;
               const locked = isLocked(s.id);
               const statut = existingFor(s.id)?.statut;
+              const flags = anomaliesFor(s.id);
               return (
-                <tr key={s.id} className={dirty ? 'bg-amber-50/40' : ''}>
+                <tr key={s.id} className={flags.length ? 'bg-orange-50' : dirty ? 'bg-amber-50/40' : ''}>
                   <td className="py-2 px-3 font-semibold text-slate-800">
                     <span className="inline-flex items-center gap-1.5">
                       {dirty && <span className="w-1.5 h-1.5 rounded-full bg-amber-500" title="Modifiée" />}
                       {s.nom}
                     </span>
+                    {flags.map((a) => (
+                      <span key={a.key} className="mt-1 flex items-start gap-1 text-[10px] font-medium text-orange-800">
+                        <ShieldAlert className="w-3 h-3 shrink-0 mt-px" />
+                        {a.raison}
+                      </span>
+                    ))}
                   </td>
                   <td className="py-2 px-3">
                     <input
@@ -357,7 +395,71 @@ function SheetBody({
         </table>
       </div>
 
-      {result && <ResultBanner result={result} />}
+      {result && !result.needsConfirmation && <ResultBanner result={result} />}
+
+      {blockingAnomalies.length > 0 && (
+        <div
+          role="alertdialog"
+          aria-labelledby="confirm-anomalies-title"
+          className="rounded-xl border border-orange-300 bg-orange-50 p-4 text-xs text-orange-950 space-y-3"
+        >
+          <div>
+            <p id="confirm-anomalies-title" className="flex items-center gap-2 font-bold text-sm">
+              <ShieldAlert className="w-4 h-4" /> {blockingAnomalies.length} note(s) suspecte(s) avant publication
+            </p>
+            <p className="mt-1 text-orange-900">
+              Rien n’a été publié. Vérifiez chaque note : corrigez-la dans le tableau, ou cochez-la pour confirmer
+              qu’elle est juste.
+            </p>
+          </div>
+          <ul className="space-y-2">
+            {blockingAnomalies.map((a) => (
+              <li key={a.key}>
+                <label htmlFor={`anomaly-${a.key}`} className="flex items-start gap-2 cursor-pointer">
+                  <input
+                    id={`anomaly-${a.key}`}
+                    type="checkbox"
+                    checked={checked.has(a.key)}
+                    onChange={(e) =>
+                      setChecked((prev) => {
+                        const next = new Set(prev);
+                        if (e.target.checked) next.add(a.key);
+                        else next.delete(a.key);
+                        return next;
+                      })
+                    }
+                    className="mt-0.5 w-4 h-4 accent-orange-600"
+                  />
+                  <span>
+                    <span className="font-semibold">{a.nom}</span> : {a.raison}
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setAnomalyAction(null);
+                setResult(null);
+              }}
+              className="min-h-[40px] px-4 py-2 rounded-xl font-semibold bg-white border border-orange-200 hover:bg-orange-100"
+            >
+              Revenir à la saisie
+            </button>
+            <button
+              type="button"
+              onClick={confirmAnomaliesAndPublish}
+              disabled={pending || blockingAnomalies.some((a) => !checked.has(a.key))}
+              className="min-h-[40px] px-4 py-2 rounded-xl font-semibold bg-orange-600 hover:bg-orange-700 text-white flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {pending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+              Confirmer et publier
+            </button>
+          </div>
+        </div>
+      )}
 
       {confirming && deletions.length > 0 && (
         <div
@@ -428,8 +530,8 @@ function SheetBody({
           {draftsInLot > 0 && dirtyIds.length === 0 && (
             <button
               type="button"
-              onClick={publishLot}
-              disabled={pending}
+              onClick={() => publishLot()}
+              disabled={pending || anomalyAction !== null}
               className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-amber-500 hover:bg-amber-600 text-white flex items-center justify-center gap-2 disabled:opacity-50"
             >
               {pending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
@@ -488,6 +590,14 @@ function ResultBanner({ result }: { result: BulkGradeResult }) {
         <p className="flex items-center gap-2 text-emerald-800">
           <Bot className="w-4 h-4" /> Agent notes : {result.notifications} notification(s) envoyée(s) aux étudiants et
           enseignants.
+        </p>
+      )}
+      {result.anomalies.length > 0 && (
+        <p className="flex items-center gap-2 text-orange-800">
+          <ShieldAlert className="w-4 h-4" />
+          {result.published > 0
+            ? `${result.anomalies.length} note(s) suspecte(s) confirmée(s) avant publication.`
+            : `${result.anomalies.length} note(s) suspecte(s) signalée(s) dans le tableau : à vérifier avant publication.`}
         </p>
       )}
       {result.invalid.length > 0 && (

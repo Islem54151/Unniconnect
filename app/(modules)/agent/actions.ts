@@ -34,6 +34,15 @@ export async function saveAgentConfigAction(
     regles,
     digestActif: formData.get('digestActif') === 'on',
     digestHeure: num(formData, 'digestHeure'),
+    anomalies: {
+      actif: formData.get('anomalies_actif') === 'on',
+      ecartTypeMax: num(formData, 'anomalies_ecartTypeMax'),
+      minNotesEcartType: num(formData, 'anomalies_minNotesEcartType'),
+      ecartTypePlancher: num(formData, 'anomalies_ecartTypePlancher'),
+      uniformeMin: num(formData, 'anomalies_uniformeMin'),
+      virguleTolerance: num(formData, 'anomalies_virguleTolerance'),
+      sautMax: num(formData, 'anomalies_sautMax'),
+    },
   };
 
   const check = validateAgentConfig(values);

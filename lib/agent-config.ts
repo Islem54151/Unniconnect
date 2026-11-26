@@ -1,5 +1,6 @@
 import connectToDatabase from './mongodb';
 import { AgentConfig, AgentConfigValues, AGENT_RULES, DEFAULT_AGENT_CONFIG } from '@/models/AgentConfig';
+import { validateAnomalyConfig } from './grade-anomalies';
 
 const CACHE_MS = 30_000;
 let cache: { value: AgentConfigValues; at: number } | null = null;
@@ -18,6 +19,7 @@ function toValues(doc: Partial<AgentConfigValues> | null | undefined): AgentConf
     regles,
     digestActif: doc?.digestActif ?? DEFAULT_AGENT_CONFIG.digestActif,
     digestHeure: doc?.digestHeure ?? DEFAULT_AGENT_CONFIG.digestHeure,
+    anomalies: { ...DEFAULT_AGENT_CONFIG.anomalies, ...(doc?.anomalies ?? {}) },
   };
 }
 
@@ -63,5 +65,6 @@ export function validateAgentConfig(v: AgentConfigValues): AgentConfigValidation
   if (!(Number.isInteger(v.digestHeure) && v.digestHeure >= 0 && v.digestHeure <= 23)) {
     errors.push('L’heure d’envoi de l’email doit être un entier entre 0 et 23.');
   }
+  errors.push(...validateAnomalyConfig(v.anomalies));
   return { ok: errors.length === 0, errors };
 }

@@ -8,6 +8,8 @@ import { Affectation } from '@/models/Affectation';
 import { User } from '@/models/User';
 import { requireAuth, SessionPayload } from '@/lib/auth';
 import { runGradeAgentScan } from '@/lib/grade-agent';
+import { analyzeLot } from '@/lib/grade-anomalies-server';
+import type { Anomaly } from '@/lib/grade-anomalies';
 import {
   Actor,
   GradeRuleError,
@@ -108,6 +110,10 @@ export interface BulkGradeResult {
   drafts: number;
   notifications: number;
   invalid: { etudiant: string; raison: string }[];
+  /** Suspicious grades found by the anomaly detection (lib/grade-anomalies.ts). */
+  anomalies: Anomaly[];
+  /** True when nothing was published because some anomalies still need the teacher's confirmation. */
+  needsConfirmation: boolean;
 }
 
 const emptyBulk = (): BulkGradeResult => ({
@@ -120,7 +126,13 @@ const emptyBulk = (): BulkGradeResult => ({
   drafts: 0,
   notifications: 0,
   invalid: [],
+  anomalies: [],
+  needsConfirmation: false,
 });
+
+/** Anomalies not yet confirmed by the teacher (a confirmation is tied to the grade value). */
+const unconfirmed = (anomalies: Anomaly[], confirmed: string[] = []) =>
+  anomalies.filter((a) => !confirmed.includes(a.key));
 
 async function loadAffectation(session: SessionPayload, affectationId: string) {
   const aff = await Affectation.findById(affectationId);
@@ -138,6 +150,8 @@ export async function saveGradesBulkAction(input: {
   type: TypeEvaluation;
   entries: BulkGradeEntry[];
   mode: 'brouillon' | 'publier';
+  /** Keys of the anomalies the teacher has confirmed (see Anomaly.key). */
+  confirmedAnomalies?: string[];
 }): Promise<BulkGradeResult> {
   const session = await requireAuth(['teacher', 'admin']);
   await connectToDatabase();
@@ -153,6 +167,24 @@ export async function saveGradesBulkAction(input: {
   const actor = actorOf(session);
 
   const result: BulkGradeResult = { ...emptyBulk(), success: true };
+
+  // Anomaly detection on the lot as it will be after these changes. Publication waits for the
+  // teacher's confirmation of each suspicious grade; drafts are saved and only flagged.
+  const pending = new Map<string, number | null>();
+  for (const e of input.entries) {
+    if (!nameById.has(e.etudiant)) continue;
+    const raw = (e.valeur ?? '').trim();
+    if (raw === '') pending.set(e.etudiant, null);
+    else {
+      const v = parseGrade(raw);
+      if (v !== null) pending.set(e.etudiant, v);
+    }
+  }
+  const aPublier = new Set([...pending].filter(([, v]) => v !== null).map(([id]) => id));
+  result.anomalies = await analyzeLot({ matiere, groupe: aff.groupe.toString(), type: input.type, pending, aPublier });
+  if (input.mode === 'publier' && unconfirmed(result.anomalies, input.confirmedAnomalies).length > 0) {
+    return { ...result, needsConfirmation: true };
+  }
   const events: PublicationEvent[] = [];
 
   for (const entry of input.entries) {
@@ -201,7 +233,11 @@ export async function saveGradesBulkAction(input: {
 }
 
 /** Publication groupée : publie tous les brouillons d'une matière + groupe + type. */
-export async function publishLotAction(input: { affectationId: string; type: TypeEvaluation }): Promise<BulkGradeResult> {
+export async function publishLotAction(input: {
+  affectationId: string;
+  type: TypeEvaluation;
+  confirmedAnomalies?: string[];
+}): Promise<BulkGradeResult> {
   const session = await requireAuth(['teacher', 'admin']);
   await connectToDatabase();
   if (!EVAL_TYPES.includes(input.type)) return { ...emptyBulk(), error: 'Type d’évaluation invalide.' };
@@ -209,6 +245,24 @@ export async function publishLotAction(input: { affectationId: string; type: Typ
   if (!aff) return { ...emptyBulk(), error: 'Affectation introuvable ou non autorisée.' };
 
   const students = await User.find({ role: 'student', groupe: aff.groupe }).select('_id');
+
+  const drafts = await Note.find({
+    matiere: aff.matiere,
+    type: input.type,
+    etudiant: { $in: students.map((s) => s._id) },
+    statut: 'brouillon',
+  }).select('etudiant');
+  const anomalies = await analyzeLot({
+    matiere: aff.matiere.toString(),
+    groupe: aff.groupe.toString(),
+    type: input.type,
+    pending: new Map(),
+    aPublier: new Set(drafts.map((d) => d.etudiant.toString())),
+  });
+  if (unconfirmed(anomalies, input.confirmedAnomalies).length > 0) {
+    return { ...emptyBulk(), success: true, anomalies, needsConfirmation: true };
+  }
+
   try {
     const events = await publishDrafts(
       { matiere: aff.matiere.toString(), etudiants: students.map((s) => s._id.toString()), type: input.type },
@@ -216,7 +270,7 @@ export async function publishLotAction(input: { affectationId: string; type: Typ
     );
     const notifications = await notifyPublications(events);
     if (events.length > 0) revalidateGradeViews();
-    return { ...emptyBulk(), success: true, published: events.length, notifications };
+    return { ...emptyBulk(), success: true, published: events.length, notifications, anomalies };
   } catch (err) {
     if (err instanceof GradeRuleError) return { ...emptyBulk(), error: err.message };
     throw err;

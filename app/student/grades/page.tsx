@@ -5,6 +5,8 @@ import { Note, VISIBLE_NOTE_FILTER } from '@/models/Note';
 import { Matiere } from '@/models/Matiere';
 import GradeReportView from '@/components/modules/GradeReportView';
 import GradeSimulator from '@/components/modules/GradeSimulator';
+import OfficialTranscripts from '@/components/modules/OfficialTranscripts';
+import { semestersOf } from '@/lib/releve';
 import StudentReclamations, {
   type EligibleNote,
   type StudentReclamationItem,
@@ -124,6 +126,7 @@ export default async function StudentGradesPage() {
         totalCreditsAcquis={totalCreditsAcquis}
         totalCreditsRequis={totalCreditsRequis}
       />
+      <OfficialTranscripts semestres={await semestersOf(session.id)} />
       <GradeSimulator
         matieres={matieresSummaries}
         rattrapage={config.rattrapage}

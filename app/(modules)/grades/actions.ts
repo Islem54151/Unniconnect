@@ -1,6 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import mongoose from 'mongoose';
 import connectToDatabase from '@/lib/mongodb';
 import { Note, TypeEvaluation } from '@/models/Note';
 import { NoteHistory } from '@/models/NoteHistory';
@@ -13,6 +14,9 @@ import { canManageGrade } from '@/lib/grade-access';
 import { analyzeLot } from '@/lib/grade-anomalies-server';
 import { getAgentConfig } from '@/lib/agent-config';
 import type { Anomaly } from '@/lib/grade-anomalies';
+import { MAX_IMPORT_ROWS, validateImport } from '@/lib/grade-import';
+import type { ImportContext, ImportLine, ImportRow } from '@/lib/grade-import';
+import { effectiveStatut } from '@/lib/grade-status';
 import { RATTRAPAGE_CODE, evaluationsOf, parseGradeInput } from '@/lib/grade-utils';
 import {
   Actor,
@@ -387,4 +391,110 @@ export async function runGradeAgentScanAction() {
         ? `Analyse terminée : ${result.created} nouvelle(s) notification(s) envoyée(s).`
         : 'Analyse terminée : aucune nouvelle alerte.',
   };
+}
+
+/* --- IMPORT CSV / EXCEL --- */
+
+export interface ImportPreview {
+  success: boolean;
+  error?: string;
+  lines: ImportLine[];
+  counts: { ok: number; avertissement: number; erreur: number };
+}
+
+/** Builds the validation context of a lot (group students, existing grades of this evaluation). */
+async function importContext(
+  aff: { matiere: mongoose.Types.ObjectId; groupe: mongoose.Types.ObjectId },
+  evaluation: string
+): Promise<ImportContext> {
+  const [students, matiere] = await Promise.all([
+    User.find({ role: 'student', groupe: aff.groupe }).select('_id nom email').lean(),
+    Matiere.findById(aff.matiere).select('verrouillee').lean(),
+  ]);
+  const existing = await Note.find({
+    matiere: aff.matiere,
+    evaluation,
+    etudiant: { $in: students.map((s) => s._id) },
+  })
+    .select('etudiant statut valeur absence')
+    .lean();
+  return {
+    students: new Map(students.map((s) => [s.email.toLowerCase(), { id: String(s._id), nom: s.nom }])),
+    existing: new Map(
+      existing.map((n) => [
+        String(n.etudiant),
+        { statut: effectiveStatut(n.statut), affichage: n.absence ?? `${n.valeur}/20` },
+      ])
+    ),
+    matiereVerrouillee: Boolean(matiere?.verrouillee),
+  };
+}
+
+const countLines = (lines: ImportLine[]) => ({
+  ok: lines.filter((l) => l.statut === 'ok').length,
+  avertissement: lines.filter((l) => l.statut === 'avertissement').length,
+  erreur: lines.filter((l) => l.statut === 'erreur').length,
+});
+
+/** Aperçu : valide chaque ligne du fichier sans rien enregistrer. */
+export async function previewImportAction(input: {
+  affectationId: string;
+  evaluation: string;
+  rows: ImportRow[];
+}): Promise<ImportPreview> {
+  const session = await requireAuth(['teacher', 'admin']);
+  await connectToDatabase();
+  const empty = { success: false, lines: [], counts: { ok: 0, avertissement: 0, erreur: 0 } };
+  if (!Array.isArray(input.rows) || input.rows.length === 0) return { ...empty, error: 'Aucune ligne à importer.' };
+  if (input.rows.length > MAX_IMPORT_ROWS) return { ...empty, error: `${MAX_IMPORT_ROWS} lignes au maximum par import.` };
+  const aff = await loadAffectation(session, input.affectationId);
+  if (!aff) return { ...empty, error: 'Affectation introuvable ou non autorisée.' };
+  const ev = await resolveEvaluation(aff.matiere.toString(), input.evaluation);
+  if (!ev.ok) return { ...empty, error: ev.error };
+
+  const lines = validateImport(input.rows, await importContext(aff, input.evaluation));
+  return { success: true, lines, counts: countLines(lines) };
+}
+
+/**
+ * Import : les lignes valides (y compris avec avertissement) sont enregistrées en brouillon,
+ * avec historique. Les lignes en erreur sont ignorées. La validation est refaite côté serveur.
+ */
+export async function importGradesAction(input: {
+  affectationId: string;
+  evaluation: string;
+  rows: ImportRow[];
+}): Promise<ImportPreview & { imported: number }> {
+  const preview = await previewImportAction(input);
+  if (!preview.success) return { ...preview, imported: 0 };
+  const session = await requireAuth(['teacher', 'admin']);
+  const aff = (await loadAffectation(session, input.affectationId))!;
+  const ev = await resolveEvaluation(aff.matiere.toString(), input.evaluation);
+  if (!ev.ok) return { ...preview, success: false, error: ev.error, imported: 0 };
+
+  let imported = 0;
+  const lines = [...preview.lines];
+  for (const [i, line] of lines.entries()) {
+    if (line.statut === 'erreur' || !line.etudiantId) continue;
+    try {
+      const res = await saveGrade({
+        etudiant: line.etudiantId,
+        matiere: aff.matiere.toString(),
+        type: ev.type,
+        evaluation: input.evaluation,
+        valeur: line.parsed.kind === 'value' ? line.parsed.valeur : 0,
+        absence: line.parsed.kind === 'absence' ? line.parsed.absence : null,
+        commentaire: line.commentaire.trim(),
+        statut: 'brouillon',
+        actor: actorOf(session),
+        motif: 'Import de fichier',
+      });
+      if (res.status !== 'unchanged') imported++;
+    } catch (err) {
+      if (!(err instanceof GradeRuleError)) throw err;
+      lines[i] = { ...line, statut: 'erreur', messages: [...line.messages, err.message] };
+    }
+  }
+  if (imported > 0) revalidateGradeViews();
+  return { ...preview, lines, counts: countLines(lines), imported };
 }

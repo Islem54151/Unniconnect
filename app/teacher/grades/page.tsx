@@ -16,6 +16,7 @@ import GradeSheet, {
   type SheetStudent,
 } from '@/components/modules/GradeSheet';
 import GradesTable, { type GradeRow } from '@/components/modules/GradesTable';
+import GradeImport from '@/components/modules/GradeImport';
 import {
   SimpleNote,
   codeOf,
@@ -70,6 +71,11 @@ export default async function TeacherGradesPage() {
       verrouillee: Boolean((a.matiere as any).verrouillee),
       evaluations: evalsOfMatiere(a.matiere),
     }));
+  const emailsByGroup: Record<string, string[]> = {};
+  students.forEach((s) => {
+    const g = groupOfStudent.get(s._id.toString()) || '';
+    (emailsByGroup[g] ??= []).push(s.email);
+  });
   const sheetStudents: SheetStudent[] = students.map((s) => ({
     id: s._id.toString(),
     nom: s.nom,
@@ -251,6 +257,12 @@ export default async function TeacherGradesPage() {
         students={sheetStudents}
         existing={existingGrades}
         sessionRattrapage={config.rattrapage.sessionOuverte}
+      />
+
+      <GradeImport
+        affectations={sheetAffectations}
+        sessionRattrapage={config.rattrapage.sessionOuverte}
+        emailsByGroup={emailsByGroup}
       />
 
       <GradesTable

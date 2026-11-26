@@ -1,5 +1,6 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
 import type { AnomalyConfig } from '@/lib/grade-anomalies';
+import type { RiskConfig } from '@/lib/grade-risk';
 
 /** Rules of the grade agent that can be switched on or off by the admin. */
 export const AGENT_RULES = [
@@ -10,6 +11,7 @@ export const AGENT_RULES = [
   'excellence',
   'matiereValidee',
   'copieEnseignants',
+  'risqueEchec',
 ] as const;
 export type AgentRule = (typeof AGENT_RULES)[number];
 
@@ -23,6 +25,7 @@ export interface AgentConfigValues {
   /** Hour of the day (0–23, server time) when the daily critical-alert email is sent. */
   digestHeure: number;
   anomalies: AnomalyConfig;
+  risque: RiskConfig;
 }
 
 export const DEFAULT_AGENT_CONFIG: AgentConfigValues = {
@@ -38,6 +41,7 @@ export const DEFAULT_AGENT_CONFIG: AgentConfigValues = {
     excellence: true,
     matiereValidee: true,
     copieEnseignants: true,
+    risqueEchec: true,
   },
   digestActif: true,
   digestHeure: 7,
@@ -49,6 +53,20 @@ export const DEFAULT_AGENT_CONFIG: AgentConfigValues = {
     uniformeMin: 3,
     virguleTolerance: 1,
     sautMax: 10,
+  },
+  risque: {
+    actif: true,
+    poids: { moyenne: 0.35, tendance: 0.15, classe: 0.15, matieres: 0.15, assiduite: 0.2 },
+    echelleMoyenne: 5,
+    echelleTendance: 4,
+    tendanceDernieres: 4,
+    echelleClasse: 5,
+    echelleMatieres: 2,
+    echelleAssiduite: 0.25,
+    poidsRetard: 0.5,
+    semainesReference: 8,
+    seuilModere: 35,
+    seuilEleve: 65,
   },
 };
 
@@ -62,6 +80,21 @@ export interface IAgentConfig extends Document, AgentConfigValues {
 const anomaliesShape = Object.fromEntries(
   Object.entries(DEFAULT_AGENT_CONFIG.anomalies).map(([k, v]) => [k, { type: typeof v === 'boolean' ? Boolean : Number, default: v }])
 );
+
+const risqueShape = {
+  ...Object.fromEntries(
+    Object.entries(DEFAULT_AGENT_CONFIG.risque)
+      .filter(([k]) => k !== 'poids')
+      .map(([k, v]) => [k, { type: typeof v === 'boolean' ? Boolean : Number, default: v }])
+  ),
+  poids: {
+    type: new Schema(
+      Object.fromEntries(Object.entries(DEFAULT_AGENT_CONFIG.risque.poids).map(([k, v]) => [k, { type: Number, default: v }])),
+      { _id: false }
+    ),
+    default: () => ({}),
+  },
+};
 
 const reglesShape = Object.fromEntries(
   AGENT_RULES.map((r) => [r, { type: Boolean, default: DEFAULT_AGENT_CONFIG.regles[r] }])
@@ -78,6 +111,7 @@ const AgentConfigSchema = new Schema<IAgentConfig>(
     digestActif: { type: Boolean, default: DEFAULT_AGENT_CONFIG.digestActif },
     digestHeure: { type: Number, default: DEFAULT_AGENT_CONFIG.digestHeure, min: 0, max: 23 },
     anomalies: { type: new Schema(anomaliesShape, { _id: false }), default: () => ({}) },
+    risque: { type: new Schema(risqueShape, { _id: false }), default: () => ({}) },
     digestDernierEnvoi: { type: Date, default: null },
   },
   { timestamps: true }

@@ -1,4 +1,6 @@
 import { BarChart3, Users, TrendingDown, TrendingUp, AlertTriangle } from 'lucide-react';
+import RiskPill from './RiskPill';
+import type { RiskFactor, RiskLevel } from '@/lib/grade-risk';
 
 export interface SubjectStats {
   id: string;
@@ -12,6 +14,8 @@ export interface SubjectStats {
   tauxReussite: number | null;
   sousMoyenne: { nom: string; moyenne: number }[];
   distribution: { label: string; count: number }[];
+  /** Failure-risk score of each student with published grades, highest first. */
+  risques: { etudiantId: string; nom: string; score: number; niveau: RiskLevel; facteurs: RiskFactor[] }[];
 }
 
 const BAR_COLORS = ['bg-rose-500', 'bg-amber-400', 'bg-cyan-400', 'bg-emerald-500'];
@@ -82,6 +86,31 @@ export default function ClassGradeStats({ stats }: { stats: SubjectStats[] }) {
                     </div>
                   )}
                 </>
+              )}
+
+              {s.risques.length > 0 && (
+                <div className="rounded-lg border border-slate-100 bg-white">
+                  <table className="w-full text-[11px]">
+                    <thead>
+                      <tr className="text-slate-500 uppercase tracking-wide text-[10px] border-b border-slate-100">
+                        <th className="text-left font-semibold py-1.5 px-2.5">Étudiant</th>
+                        <th className="text-right font-semibold py-1.5 px-2.5">
+                          Risque <span className="normal-case font-normal">(survol : détail)</span>
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-50">
+                      {s.risques.map((r) => (
+                        <tr key={r.etudiantId}>
+                          <td className="py-1.5 px-2.5 text-slate-700 font-medium">{r.nom}</td>
+                          <td className="py-1.5 px-2.5 text-right">
+                            <RiskPill niveau={r.niveau} score={r.score} facteurs={r.facteurs} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </div>
           );

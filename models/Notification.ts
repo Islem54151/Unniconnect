@@ -7,7 +7,8 @@ export type NotificationType =
   | 'rattrapage'
   | 'excellence'
   | 'matiere_validee'
-  | 'alerte_enseignant';
+  | 'alerte_enseignant'
+  | 'risque_echec';
 
 export type NotificationGravite = 'info' | 'succes' | 'avertissement' | 'critique';
 
@@ -42,6 +43,7 @@ const NotificationSchema = new Schema<INotification>(
         'excellence',
         'matiere_validee',
         'alerte_enseignant',
+        'risque_echec',
       ],
       required: true,
     },

@@ -14,6 +14,7 @@ import { Notification, NotificationType } from '@/models/Notification';
 import { EvalType, SimpleNote } from './grade-utils';
 import { evaluateGradeRules } from './grade-rules';
 import { getAgentConfig } from './agent-config';
+import { recomputeRisks } from './grade-risk-server';
 
 interface AgentInput {
   etudiantId: string;
@@ -86,7 +87,7 @@ export async function runGradeAgent(input: AgentInput): Promise<AgentResult> {
   return { created, alerts };
 }
 
-/** Full scan of all grades (used after seeding and from the "Lancer l'agent" button). */
+/** Full scan of all published grades and risk scores (after seeding and from the "Lancer l'agent" button). */
 export async function runGradeAgentScan(filter: { matiereIds?: string[] } = {}): Promise<AgentResult> {
   await connectToDatabase();
   const query = {
@@ -107,5 +108,7 @@ export async function runGradeAgentScan(filter: { matiereIds?: string[] } = {}):
     created += r.created;
     alerts.push(...r.alerts);
   }
+  // Failure-risk scores of every class (detects students entering the high-risk level).
+  created += await recomputeRisks();
   return { created, alerts };
 }

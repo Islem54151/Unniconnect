@@ -11,6 +11,7 @@ import { Matiere } from '@/models/Matiere';
 import { NoteHistory, ActionHistorique } from '@/models/NoteHistory';
 import { checkGradeEdit, effectiveStatut, isPublicationEvent, lastPublishedValue, Role } from './grade-status';
 import { runGradeAgent } from './grade-agent';
+import { groupsOfStudents, recomputeRisks } from './grade-risk-server';
 
 export interface Actor {
   id: string;
@@ -204,7 +205,10 @@ export async function publishDrafts(
   return events;
 }
 
-/** Runs the grade agent for each publication; returns the number of notifications created. */
+/**
+ * Runs the grade agent for each publication, then recomputes the failure-risk scores of the
+ * groups concerned (the class average moves for everyone). Returns the notifications created.
+ */
 export async function notifyPublications(events: PublicationEvent[]): Promise<number> {
   let created = 0;
   for (const e of events) {
@@ -213,6 +217,13 @@ export async function notifyPublications(events: PublicationEvent[]): Promise<nu
       created += r.created;
     } catch (err) {
       console.warn('[GradeAgent] failed:', err);
+    }
+  }
+  if (events.length > 0) {
+    try {
+      created += await recomputeRisks(await groupsOfStudents([...new Set(events.map((e) => e.etudiantId))]));
+    } catch (err) {
+      console.warn('[GradeRisk] failed:', err);
     }
   }
   return created;

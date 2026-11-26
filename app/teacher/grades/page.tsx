@@ -3,6 +3,7 @@ import { requireAuth } from '@/lib/auth';
 import { Affectation } from '@/models/Affectation';
 import { User } from '@/models/User';
 import { Note } from '@/models/Note';
+import { RiskScore } from '@/models/RiskScore';
 import { runGradeAgentScanAction } from '@/app/(modules)/grades/actions';
 import SubmitButton from '@/components/ui/SubmitButton';
 import ClassGradeStats, { type SubjectStats } from '@/components/modules/ClassGradeStats';
@@ -90,6 +91,12 @@ export default async function TeacherGradesPage() {
     if (m?._id) uniqueMatieres.set(m._id.toString(), m);
   });
 
+  // Failure-risk scores (computed by the agent on published grades), per subject.
+  const riskScores = await RiskScore.find({
+    matiere: { $in: matiereIds },
+    etudiant: { $in: students.map((s) => s._id) },
+  }).lean();
+
   const stats: SubjectStats[] = [...uniqueMatieres.values()].map((m) => {
     const mid = m._id.toString();
     const subjectNotes = notes.filter((n) => (n.matiere as any)?._id?.toString() === mid);
@@ -132,6 +139,16 @@ export default async function TeacherGradesPage() {
       tauxReussite: averages.length ? (averages.filter((a) => a.moyenne >= 10).length / averages.length) * 100 : null,
       sousMoyenne: averages.filter((a) => a.moyenne < 10).sort((a, b) => a.moyenne - b.moyenne),
       distribution: bins,
+      risques: riskScores
+        .filter((r) => String(r.matiere) === mid && groupsForSubject.has(groupOfStudent.get(String(r.etudiant)) ?? ''))
+        .map((r) => ({
+          etudiantId: String(r.etudiant),
+          nom: students.find((st) => String(st._id) === String(r.etudiant))?.nom ?? 'Étudiant',
+          score: r.score,
+          niveau: r.niveau,
+          facteurs: r.facteurs.map((x) => ({ ...x })),
+        }))
+        .sort((a, b) => b.score - a.score),
     };
   });
 

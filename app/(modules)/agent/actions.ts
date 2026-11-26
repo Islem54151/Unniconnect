@@ -43,6 +43,26 @@ export async function saveAgentConfigAction(
       virguleTolerance: num(formData, 'anomalies_virguleTolerance'),
       sautMax: num(formData, 'anomalies_sautMax'),
     },
+    risque: {
+      actif: formData.get('risque_actif') === 'on',
+      poids: {
+        moyenne: num(formData, 'risque_poids_moyenne'),
+        tendance: num(formData, 'risque_poids_tendance'),
+        classe: num(formData, 'risque_poids_classe'),
+        matieres: num(formData, 'risque_poids_matieres'),
+        assiduite: num(formData, 'risque_poids_assiduite'),
+      },
+      echelleMoyenne: num(formData, 'risque_echelleMoyenne'),
+      echelleTendance: num(formData, 'risque_echelleTendance'),
+      tendanceDernieres: num(formData, 'risque_tendanceDernieres'),
+      echelleClasse: num(formData, 'risque_echelleClasse'),
+      echelleMatieres: num(formData, 'risque_echelleMatieres'),
+      echelleAssiduite: num(formData, 'risque_echelleAssiduite'),
+      poidsRetard: num(formData, 'risque_poidsRetard'),
+      semainesReference: num(formData, 'risque_semainesReference'),
+      seuilModere: num(formData, 'risque_seuilModere'),
+      seuilEleve: num(formData, 'risque_seuilEleve'),
+    },
   };
 
   const check = validateAgentConfig(values);

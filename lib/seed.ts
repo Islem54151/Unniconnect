@@ -15,6 +15,7 @@ import { hashPassword } from './auth';
 import { Notification } from '@/models/Notification';
 import { AgentConfig } from '@/models/AgentConfig';
 import { NoteHistory } from '@/models/NoteHistory';
+import { RiskScore } from '@/models/RiskScore';
 import { invalidateAgentConfigCache } from './agent-config';
 import { runGradeAgentScan } from './grade-agent';
 
@@ -42,6 +43,7 @@ export async function seedDatabase(force: boolean = false) {
       Justificatif.deleteMany({}),
       Annonce.deleteMany({}),
       Notification.deleteMany({}),
+      RiskScore.deleteMany({}),
       AgentConfig.deleteMany({}),
       NoteHistory.deleteMany({}),
     ]);

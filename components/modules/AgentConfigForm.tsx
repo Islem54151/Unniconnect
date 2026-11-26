@@ -6,6 +6,7 @@ import { saveAgentConfigAction, sendDigestNowAction } from '@/app/(modules)/agen
 import type { AgentConfigFormState } from '@/app/(modules)/agent/actions';
 import type { AgentConfigValues, AgentRule } from '@/models/AgentConfig';
 import type { AnomalyConfig } from '@/lib/grade-anomalies';
+import type { RiskConfig, RiskFactorKey } from '@/lib/grade-risk';
 
 const RULE_LABELS: Record<AgentRule, { titre: string; detail: string }> = {
   noteFaible: { titre: 'Note insuffisante', detail: 'Note sous le seuil « insuffisant » (critique sous le seuil critique).' },
@@ -15,6 +16,7 @@ const RULE_LABELS: Record<AgentRule, { titre: string; detail: string }> = {
   excellence: { titre: 'Excellence', detail: 'Note supérieure ou égale au seuil d’excellence.' },
   matiereValidee: { titre: 'Moyenne remontée', detail: 'La moyenne de la matière repasse au-dessus du seuil.' },
   copieEnseignants: { titre: 'Copie aux enseignants', detail: 'Les alertes « note insuffisante » et « rattrapage » sont copiées aux enseignants.' },
+  risqueEchec: { titre: 'Risque d’échec', detail: 'Alerte l’enseignant quand le score de risque d’un étudiant passe au niveau élevé.' },
 };
 
 const ANOMALY_FIELDS: {
@@ -33,7 +35,35 @@ const ANOMALY_FIELDS: {
   { name: 'sautMax', label: 'Écart avec l’évaluation précédente (points)', help: 'Au-delà, la note est signalée.', step: '0.5', min: '1', max: '20' },
 ];
 
-const IDLE: AgentConfigFormState = { status: 'idle', message: '', errors: [] };
+const RISK_WEIGHTS: { name: RiskFactorKey; label: string }[] = [
+  { name: 'moyenne', label: 'Moyenne provisoire' },
+  { name: 'tendance', label: 'Tendance des dernières notes' },
+  { name: 'classe', label: 'Écart à la moyenne de la classe' },
+  { name: 'matieres', label: 'Matières en danger' },
+  { name: 'assiduite', label: 'Assiduité' },
+];
+
+const RISK_FIELDS: {
+  name: Exclude<keyof RiskConfig, 'actif' | 'poids'>;
+  label: string;
+  help: string;
+  step: string;
+  min: string;
+  max: string;
+}[] = [
+  { name: 'seuilModere', label: 'Niveau modéré à partir de (score)', help: 'En dessous : risque faible.', step: '1', min: '0', max: '100' },
+  { name: 'seuilEleve', label: 'Niveau élevé au-delà de (score)', help: 'Le passage à ce niveau alerte l’enseignant.', step: '1', min: '0', max: '100' },
+  { name: 'echelleMoyenne', label: 'Échelle de la moyenne (points)', help: 'Risque nul à seuil + échelle, maximal à seuil − échelle.', step: '0.5', min: '0.5', max: '20' },
+  { name: 'echelleTendance', label: 'Baisse maximale (points par évaluation)', help: 'Pente de baisse comptée comme risque maximal.', step: '0.5', min: '0.5', max: '20' },
+  { name: 'tendanceDernieres', label: 'Évaluations prises pour la tendance', help: 'Les N dernières notes publiées.', step: '1', min: '2', max: '20' },
+  { name: 'echelleClasse', label: 'Écart maximal à la classe (points)', help: 'Écart sous la moyenne des autres étudiants compté comme risque maximal.', step: '0.5', min: '0.5', max: '20' },
+  { name: 'echelleMatieres', label: 'Matières en danger (maximum)', help: 'Nombre de matières sous le seuil compté comme risque maximal.', step: '1', min: '1', max: '20' },
+  { name: 'echelleAssiduite', label: 'Taux d’absence maximal (0 à 1)', help: 'Ex. 0,25 = 25 % d’absences.', step: '0.05', min: '0.05', max: '1' },
+  { name: 'poidsRetard', label: 'Poids d’un retard (0 à 1)', help: 'Un retard compte pour cette fraction d’absence.', step: '0.1', min: '0', max: '1' },
+  { name: 'semainesReference', label: 'Semaines de référence', help: 'Sert à estimer le nombre de séances tenues (le module présence n’enregistre que les absences).', step: '1', min: '1', max: '30' },
+];
+
+const IDLE: AgentConfigFormState ={ status: 'idle', message: '', errors: [] };
 
 const inputCls =
   'w-full text-sm bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#03c9d7]';
@@ -138,6 +168,66 @@ export default function AgentConfigForm({ config, smtpConfigured, dernierEnvoi, 
                   max={f.max}
                   required
                   defaultValue={config.anomalies[f.name] as number}
+                  className={inputCls}
+                />
+                <span className="block text-[11px] text-slate-500 mt-1">{f.help}</span>
+              </label>
+            ))}
+          </div>
+        </section>
+
+        <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm space-y-4">
+          <div className="border-b border-slate-100 pb-3 space-y-1">
+            <h2 className="text-sm sm:text-base font-bold text-slate-800">Score de risque d’échec</h2>
+            <p className="text-[11px] text-slate-500">
+              Score de 0 à 100 recalculé à chaque publication. Un facteur sans données est ignoré et son poids est
+              réparti sur les autres.
+            </p>
+          </div>
+          <label htmlFor="risque_actif" className="flex items-center gap-3 text-xs font-semibold text-slate-700">
+            <input
+              id="risque_actif"
+              name="risque_actif"
+              type="checkbox"
+              defaultChecked={config.risque.actif}
+              className="w-4 h-4 accent-[#03c9d7]"
+            />
+            Calculer le score de risque
+          </label>
+          <div>
+            <span className="block text-xs font-semibold text-slate-700 mb-2">Poids des facteurs (relatifs)</span>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+              {RISK_WEIGHTS.map((w) => (
+                <label key={w.name} htmlFor={`risque_poids_${w.name}`} className="block">
+                  <span className="block text-[11px] text-slate-600 mb-1">{w.label}</span>
+                  <input
+                    id={`risque_poids_${w.name}`}
+                    name={`risque_poids_${w.name}`}
+                    type="number"
+                    step="0.05"
+                    min="0"
+                    max="10"
+                    required
+                    defaultValue={config.risque.poids[w.name]}
+                    className={inputCls}
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {RISK_FIELDS.map((f) => (
+              <label key={f.name} className="block" htmlFor={`risque_${f.name}`}>
+                <span className="block text-xs font-semibold text-slate-700 mb-1">{f.label}</span>
+                <input
+                  id={`risque_${f.name}`}
+                  name={`risque_${f.name}`}
+                  type="number"
+                  step={f.step}
+                  min={f.min}
+                  max={f.max}
+                  required
+                  defaultValue={config.risque[f.name]}
                   className={inputCls}
                 />
                 <span className="block text-[11px] text-slate-500 mt-1">{f.help}</span>

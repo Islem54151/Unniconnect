@@ -7,6 +7,9 @@ import { Absence } from '@/models/Absence';
 import { Annonce } from '@/models/Annonce';
 import Link from 'next/link';
 import GradeAlertsPanel from '@/components/modules/GradeAlertsPanel';
+import StudentRiskCard from '@/components/modules/StudentRiskCard';
+import { RiskScore } from '@/models/RiskScore';
+import { riskAdvice } from '@/lib/grade-risk';
 import { getNotificationsForUser } from '@/lib/notifications';
 import { PASS_MARK, SimpleNote, computeSubjectAverage, requiredExamGrade } from '@/lib/grade-utils';
 import {
@@ -70,6 +73,16 @@ export default async function StudentDashboard() {
 
   // 2b. Alerts produced by the grade agent
   const { items: gradeAlerts } = await getNotificationsForUser(session.id, { limit: 5 });
+
+  // 2c. Own failure-risk level (never the raw score) with deterministic advice
+  const riskDocs = await RiskScore.find({ etudiant: session.id }).populate('matiere', 'nom').lean();
+  const globalRisk = riskDocs.find((r) => r.matiere === null);
+  const risqueMatieres = riskDocs
+    .filter((r) => r.matiere !== null)
+    .map((r) => ({ nom: (r.matiere as unknown as { nom?: string })?.nom ?? 'Matière', niveau: r.niveau }));
+  const conseils = globalRisk
+    ? riskAdvice({ score: globalRisk.score, niveau: globalRisk.niveau, facteurs: globalRisk.facteurs })
+    : [];
 
   // 3. Absences & 25% threshold check
   const absences = await Absence.find({ etudiant: session.id }).populate({
@@ -254,6 +267,12 @@ export default async function StudentDashboard() {
           <span className="text-xs text-slate-500 font-medium">Chatbot 24/7 disponible</span>
         </Link>
       </div>
+
+      <StudentRiskCard
+        global={globalRisk ? { niveau: globalRisk.niveau } : null}
+        matieres={risqueMatieres}
+        conseils={conseils}
+      />
 
       <GradeAlertsPanel
         key={gradeAlerts.map((n) => `${n.id}:${n.lu}`).join('|')}

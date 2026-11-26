@@ -6,7 +6,7 @@ import { User } from '@/models/User';
 import { Matiere } from '@/models/Matiere';
 import { Seance } from '@/models/Seance';
 import { Absence } from '@/models/Absence';
-import { Note } from '@/models/Note';
+import { Note, VISIBLE_NOTE_FILTER } from '@/models/Note';
 import { Group } from '@/models/Group';
 import {
   analyzeStudentRisk,
@@ -54,7 +54,7 @@ export async function detectAtRiskStudentsAction(matiereId?: string) {
       const tauxAbsence = Math.min((totalAbsences / totalSeancesExpected) * 100, 100);
 
       // Grades in this subject
-      const notes = await Note.find({ etudiant: st._id, matiere: mat._id });
+      const notes = await Note.find({ etudiant: st._id, matiere: mat._id, ...VISIBLE_NOTE_FILTER });
       let moyenne = 0;
       if (notes.length > 0) {
         // Weighted average: DS 30%, TP 20%, examen 50%
@@ -165,7 +165,7 @@ export async function chatWithAssistantAction(userMessage: string) {
     };
 
     // Notes
-    const notes = await Note.find({ etudiant: user._id }).populate('matiere');
+    const notes = await Note.find({ etudiant: user._id, ...VISIBLE_NOTE_FILTER }).populate('matiere');
     notesList = notes.map((n) => ({
       valeur: n.valeur,
       type: n.type,
@@ -204,7 +204,7 @@ export async function generateGradeSummaryAction(studentId?: string) {
   const user = await User.findById(targetId);
   if (!user) return { success: false, error: 'Étudiant introuvable.' };
 
-  const notes = await Note.find({ etudiant: targetId }).populate('matiere');
+  const notes = await Note.find({ etudiant: targetId, ...VISIBLE_NOTE_FILTER }).populate('matiere');
   if (notes.length === 0) {
     return {
       success: true,

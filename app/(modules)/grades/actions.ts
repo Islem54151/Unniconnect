@@ -3,10 +3,20 @@
 import { revalidatePath } from 'next/cache';
 import connectToDatabase from '@/lib/mongodb';
 import { Note, TypeEvaluation } from '@/models/Note';
+import { NoteHistory } from '@/models/NoteHistory';
 import { Affectation } from '@/models/Affectation';
 import { User } from '@/models/User';
 import { requireAuth, SessionPayload } from '@/lib/auth';
-import { runGradeAgent, runGradeAgentScan } from '@/lib/grade-agent';
+import { runGradeAgentScan } from '@/lib/grade-agent';
+import {
+  Actor,
+  GradeRuleError,
+  PublicationEvent,
+  deleteGrade,
+  notifyPublications,
+  publishDrafts,
+  saveGrade,
+} from '@/lib/grade-store';
 
 const EVAL_TYPES: TypeEvaluation[] = ['DS', 'TP', 'examen'];
 
@@ -17,6 +27,8 @@ function parseGrade(raw: string): number | null {
   // Grades are entered to the quarter point.
   return Math.round(v * 4) / 4;
 }
+
+const actorOf = (s: SessionPayload): Actor => ({ id: s.id, role: s.role });
 
 /**
  * RÈGLE MÉTIER : un enseignant ne gère que les notes des étudiants des groupes
@@ -30,47 +42,12 @@ async function canManageGrade(session: SessionPayload, etudiantId: string, matie
   return Boolean(aff);
 }
 
-interface PersistResult {
-  status: 'created' | 'updated' | 'unchanged';
-  notifications: number;
-}
-
-/** Upserts one grade (one per student / subject / evaluation type) and runs the grade agent. */
-async function persistGrade(input: {
-  etudiant: string;
-  matiere: string;
-  type: TypeEvaluation;
-  valeur: number;
-  commentaire: string;
-}): Promise<PersistResult> {
-  const { etudiant, matiere, type, valeur, commentaire } = input;
-  const existing = await Note.findOne({ etudiant, matiere, type });
-  const previousValeur = existing ? existing.valeur : null;
-
-  if (existing && existing.valeur === valeur && (existing.commentaire || '') === commentaire) {
-    return { status: 'unchanged', notifications: 0 };
-  }
-
-  if (existing) {
-    existing.valeur = valeur;
-    existing.commentaire = commentaire;
-    existing.date = new Date();
-    await existing.save();
-  } else {
-    await Note.create({ etudiant, matiere, type, valeur, commentaire, date: new Date() });
-  }
-
-  let notifications = 0;
-  if (previousValeur !== valeur) {
-    try {
-      const agent = await runGradeAgent({ etudiantId: etudiant, matiereId: matiere, type, valeur, previousValeur });
-      notifications = agent.created;
-    } catch (err) {
-      console.warn('[GradeAgent] failed:', err);
-    }
-  }
-
-  return { status: existing ? 'updated' : 'created', notifications };
+function revalidateGradeViews() {
+  revalidatePath('/teacher/grades');
+  revalidatePath('/teacher');
+  revalidatePath('/student/grades');
+  revalidatePath('/student');
+  revalidatePath('/admin/notes');
 }
 
 export async function saveGradeAction(formData: FormData) {
@@ -82,16 +59,15 @@ export async function saveGradeAction(formData: FormData) {
   const type = formData.get('type') as TypeEvaluation;
   const valeurRaw = (formData.get('valeur') as string) ?? '';
   const commentaire = (formData.get('commentaire') as string)?.trim() || '';
+  const statut = formData.get('statut') === 'brouillon' ? 'brouillon' : 'publiee';
 
   if (!etudiant || !matiere || !EVAL_TYPES.includes(type) || valeurRaw === '') {
     return { success: false, error: 'Étudiant, matière, type d’évaluation et note sont obligatoires.' };
   }
-
   const valeur = parseGrade(valeurRaw);
   if (valeur === null) {
     return { success: false, error: 'Règle de gestion : La note doit être impérativement comprise entre 0 et 20.' };
   }
-
   if (!(await canManageGrade(session, etudiant, matiere))) {
     return {
       success: false,
@@ -99,14 +75,20 @@ export async function saveGradeAction(formData: FormData) {
     };
   }
 
-  const res = await persistGrade({ etudiant, matiere, type, valeur, commentaire });
-  revalidateGradeViews();
-  return {
-    success: true,
-    message: `Note de ${type} enregistrée (${valeur}/20).${
-      res.notifications > 0 ? ` Agent : ${res.notifications} notification(s) envoyée(s).` : ''
-    }`,
-  };
+  try {
+    const res = await saveGrade({ etudiant, matiere, type, valeur, commentaire, statut, actor: actorOf(session) });
+    const notifications = res.publication ? await notifyPublications([res.publication]) : 0;
+    revalidateGradeViews();
+    return {
+      success: true,
+      message: `Note de ${type} enregistrée (${valeur}/20).${
+        notifications > 0 ? ` Agent : ${notifications} notification(s) envoyée(s).` : ''
+      }`,
+    };
+  } catch (err) {
+    if (err instanceof GradeRuleError) return { success: false, error: err.message };
+    throw err;
+  }
 }
 
 export interface BulkGradeEntry {
@@ -122,42 +104,56 @@ export interface BulkGradeResult {
   updated: number;
   unchanged: number;
   deleted: number;
+  published: number;
+  drafts: number;
   notifications: number;
   invalid: { etudiant: string; raison: string }[];
 }
 
-/** Feuille de saisie : enregistre en une fois les notes d'un groupe pour une matière et un type d'évaluation. */
+const emptyBulk = (): BulkGradeResult => ({
+  success: false,
+  created: 0,
+  updated: 0,
+  unchanged: 0,
+  deleted: 0,
+  published: 0,
+  drafts: 0,
+  notifications: 0,
+  invalid: [],
+});
+
+async function loadAffectation(session: SessionPayload, affectationId: string) {
+  const aff = await Affectation.findById(affectationId);
+  if (!aff || (session.role === 'teacher' && aff.enseignant.toString() !== session.id)) return null;
+  return aff;
+}
+
+/**
+ * Feuille de saisie : enregistre en une fois les notes d'un groupe pour une matière et un type.
+ * mode 'brouillon' : invisibles pour les étudiants, l'agent ne se déclenche pas.
+ * mode 'publier'   : visibles immédiatement, l'agent analyse chaque note publiée.
+ */
 export async function saveGradesBulkAction(input: {
   affectationId: string;
   type: TypeEvaluation;
   entries: BulkGradeEntry[];
+  mode: 'brouillon' | 'publier';
 }): Promise<BulkGradeResult> {
   const session = await requireAuth(['teacher', 'admin']);
   await connectToDatabase();
 
-  const empty: BulkGradeResult = {
-    success: false,
-    created: 0,
-    updated: 0,
-    unchanged: 0,
-    deleted: 0,
-    notifications: 0,
-    invalid: [],
-  };
-
-  if (!EVAL_TYPES.includes(input.type)) {
-    return { ...empty, error: 'Type d’évaluation invalide.' };
-  }
-
-  const aff = await Affectation.findById(input.affectationId);
-  if (!aff || (session.role === 'teacher' && aff.enseignant.toString() !== session.id)) {
-    return { ...empty, error: 'Affectation introuvable ou non autorisée.' };
-  }
+  if (!EVAL_TYPES.includes(input.type)) return { ...emptyBulk(), error: 'Type d’évaluation invalide.' };
+  const aff = await loadAffectation(session, input.affectationId);
+  if (!aff) return { ...emptyBulk(), error: 'Affectation introuvable ou non autorisée.' };
 
   const groupStudents = await User.find({ role: 'student', groupe: aff.groupe }).select('_id nom');
   const nameById = new Map(groupStudents.map((s) => [s._id.toString(), s.nom]));
+  const matiere = aff.matiere.toString();
+  const statut = input.mode === 'publier' ? 'publiee' : 'brouillon';
+  const actor = actorOf(session);
 
-  const result: BulkGradeResult = { ...empty, success: true };
+  const result: BulkGradeResult = { ...emptyBulk(), success: true };
+  const events: PublicationEvent[] = [];
 
   for (const entry of input.entries) {
     const raw = (entry.valeur ?? '').trim();
@@ -166,30 +162,65 @@ export async function saveGradesBulkAction(input: {
       result.invalid.push({ etudiant: entry.etudiant, raison: 'Étudiant hors du groupe' });
       continue;
     }
-    if (raw === '') {
-      // A cell emptied by the teacher deletes the existing grade (confirmed in the UI beforehand).
-      const del = await Note.deleteOne({ etudiant: entry.etudiant, matiere: aff.matiere, type: input.type });
-      result.deleted += del.deletedCount;
-      continue;
+    try {
+      if (raw === '') {
+        // A cell emptied by the teacher deletes the existing grade (confirmed in the UI beforehand).
+        const existing = await Note.findOne({ etudiant: entry.etudiant, matiere, type: input.type }).select('_id');
+        if (existing && (await deleteGrade(existing._id.toString(), actor))) result.deleted++;
+        continue;
+      }
+      const valeur = parseGrade(raw);
+      if (valeur === null) {
+        result.invalid.push({ etudiant: nom, raison: `« ${raw} » n’est pas une note entre 0 et 20` });
+        continue;
+      }
+      const res = await saveGrade({
+        etudiant: entry.etudiant,
+        matiere,
+        type: input.type,
+        valeur,
+        commentaire: (entry.commentaire ?? '').trim(),
+        statut,
+        actor,
+      });
+      result[res.status]++;
+      if (res.status !== 'unchanged') {
+        if (statut === 'publiee') result.published++;
+        else result.drafts++;
+      }
+      if (res.publication) events.push(res.publication);
+    } catch (err) {
+      if (err instanceof GradeRuleError) result.invalid.push({ etudiant: nom, raison: err.message });
+      else throw err;
     }
-    const valeur = parseGrade(raw);
-    if (valeur === null) {
-      result.invalid.push({ etudiant: nom, raison: `« ${raw} » n’est pas une note entre 0 et 20` });
-      continue;
-    }
-    const res = await persistGrade({
-      etudiant: entry.etudiant,
-      matiere: aff.matiere.toString(),
-      type: input.type,
-      valeur,
-      commentaire: (entry.commentaire ?? '').trim(),
-    });
-    result[res.status]++;
-    result.notifications += res.notifications;
   }
 
+  result.notifications = await notifyPublications(events);
   if (result.created + result.updated + result.deleted > 0) revalidateGradeViews();
   return result;
+}
+
+/** Publication groupée : publie tous les brouillons d'une matière + groupe + type. */
+export async function publishLotAction(input: { affectationId: string; type: TypeEvaluation }): Promise<BulkGradeResult> {
+  const session = await requireAuth(['teacher', 'admin']);
+  await connectToDatabase();
+  if (!EVAL_TYPES.includes(input.type)) return { ...emptyBulk(), error: 'Type d’évaluation invalide.' };
+  const aff = await loadAffectation(session, input.affectationId);
+  if (!aff) return { ...emptyBulk(), error: 'Affectation introuvable ou non autorisée.' };
+
+  const students = await User.find({ role: 'student', groupe: aff.groupe }).select('_id');
+  try {
+    const events = await publishDrafts(
+      { matiere: aff.matiere.toString(), etudiants: students.map((s) => s._id.toString()), type: input.type },
+      actorOf(session)
+    );
+    const notifications = await notifyPublications(events);
+    if (events.length > 0) revalidateGradeViews();
+    return { ...emptyBulk(), success: true, published: events.length, notifications };
+  } catch (err) {
+    if (err instanceof GradeRuleError) return { ...emptyBulk(), error: err.message };
+    throw err;
+  }
 }
 
 export async function deleteGradeAction(formData: FormData) {
@@ -197,28 +228,68 @@ export async function deleteGradeAction(formData: FormData) {
   await connectToDatabase();
 
   const id = formData.get('id') as string;
+  const motif = (formData.get('motif') as string) || undefined;
   const note = await Note.findById(id);
-  if (!note) {
-    return { success: false, error: 'Note introuvable.' };
-  }
-
+  if (!note) return { success: false, error: 'Note introuvable.' };
   if (!(await canManageGrade(session, note.etudiant.toString(), note.matiere.toString()))) {
     return { success: false, error: 'Vous n’êtes pas autorisé à supprimer cette note.' };
   }
 
-  await Note.findByIdAndDelete(id);
+  try {
+    await deleteGrade(id, actorOf(session), motif);
+  } catch (err) {
+    if (err instanceof GradeRuleError) return { success: false, error: err.message };
+    throw err;
+  }
   revalidateGradeViews();
   return { success: true, message: 'Note supprimée.' };
 }
 
-function revalidateGradeViews() {
-  revalidatePath('/teacher/grades');
-  revalidatePath('/teacher');
-  revalidatePath('/student/grades');
-  revalidatePath('/student');
+export interface GradeHistoryItem {
+  id: string;
+  action: 'creation' | 'modification' | 'suppression' | 'statut';
+  ancienneValeur: number | null;
+  nouvelleValeur: number | null;
+  ancienStatut: string | null;
+  nouveauStatut: string | null;
+  auteur: string;
+  date: string;
+  motif: string;
 }
 
-/** Lance l'agent sur toutes les notes (matières de l'enseignant, ou toutes pour l'admin). */
+/** Historique d'une note, pour l'enseignant de la matière + groupe ou l'administration. */
+export async function getGradeHistoryAction(
+  noteId: string
+): Promise<{ success: boolean; error?: string; items: GradeHistoryItem[] }> {
+  const session = await requireAuth(['teacher', 'admin']);
+  await connectToDatabase();
+  const first = await NoteHistory.findOne({ noteId }).select('etudiant matiere').lean();
+  const note = first ?? (await Note.findById(noteId).select('etudiant matiere').lean());
+  if (!note) return { success: true, items: [] };
+  if (!(await canManageGrade(session, String(note.etudiant), String(note.matiere)))) {
+    return { success: false, error: 'Accès refusé.', items: [] };
+  }
+  const entries = await NoteHistory.find({ noteId }).sort({ date: -1 }).populate('auteur', 'nom role').lean();
+  return {
+    success: true,
+    items: entries.map((e) => {
+      const auteur = e.auteur as unknown as { nom?: string; role?: string } | null;
+      return {
+        id: String(e._id),
+        action: e.action,
+        ancienneValeur: e.ancienneValeur,
+        nouvelleValeur: e.nouvelleValeur,
+        ancienStatut: e.ancienStatut,
+        nouveauStatut: e.nouveauStatut,
+        auteur: auteur?.nom ? `${auteur.nom}${auteur.role === 'admin' ? ' (administration)' : ''}` : 'Inconnu',
+        date: new Date(e.date).toISOString(),
+        motif: e.motif || '',
+      };
+    }),
+  };
+}
+
+/** Lance l'agent sur toutes les notes publiées (matières de l'enseignant, ou toutes pour l'admin). */
 export async function runGradeAgentScanAction() {
   const session = await requireAuth(['teacher', 'admin']);
   await connectToDatabase();

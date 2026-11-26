@@ -6,7 +6,7 @@
  * (one notification per dedupeKey). Thresholds and enabled rules come from AgentConfig.
  */
 import connectToDatabase from './mongodb';
-import { Note } from '@/models/Note';
+import { Note, VISIBLE_NOTE_FILTER } from '@/models/Note';
 import { Matiere } from '@/models/Matiere';
 import { User } from '@/models/User';
 import { Affectation } from '@/models/Affectation';
@@ -39,7 +39,7 @@ export async function runGradeAgent(input: AgentInput): Promise<AgentResult> {
     getAgentConfig(),
     User.findById(etudiantId).select('nom groupe'),
     Matiere.findById(matiereId).select('nom code'),
-    Note.find({ etudiant: etudiantId, matiere: matiereId }).select('type valeur'),
+    Note.find({ etudiant: etudiantId, matiere: matiereId, ...VISIBLE_NOTE_FILTER }).select('type valeur'),
   ]);
   if (!student || !matiere) return { created: 0, alerts: [] };
 
@@ -89,7 +89,10 @@ export async function runGradeAgent(input: AgentInput): Promise<AgentResult> {
 /** Full scan of all grades (used after seeding and from the "Lancer l'agent" button). */
 export async function runGradeAgentScan(filter: { matiereIds?: string[] } = {}): Promise<AgentResult> {
   await connectToDatabase();
-  const query = filter.matiereIds ? { matiere: { $in: filter.matiereIds } } : {};
+  const query = {
+    ...VISIBLE_NOTE_FILTER,
+    ...(filter.matiereIds ? { matiere: { $in: filter.matiereIds } } : {}),
+  };
   const notes = await Note.find(query).select('etudiant matiere type valeur');
   let created = 0;
   const alerts: AgentResult['alerts'] = [];

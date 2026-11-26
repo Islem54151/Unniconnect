@@ -7,6 +7,8 @@ export interface IMatiere extends Document {
   credits: number;
   semestre: string;
   filiere: mongoose.Types.ObjectId;
+  /** Set by the admin after deliberation: grades can then only be changed by the admin, with a reason. */
+  verrouillee: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -23,6 +25,7 @@ const MatiereSchema = new Schema<IMatiere>(
     credits: { type: Number, required: true, min: 1 },
     semestre: { type: String, required: true, default: 'S1' },
     filiere: { type: Schema.Types.ObjectId, ref: 'Filiere', required: true },
+    verrouillee: { type: Boolean, default: false },
   },
   { timestamps: true }
 );

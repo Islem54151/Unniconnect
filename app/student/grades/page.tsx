@@ -1,7 +1,7 @@
 import connectToDatabase from '@/lib/mongodb';
 import { requireAuth } from '@/lib/auth';
 import { User } from '@/models/User';
-import { Note } from '@/models/Note';
+import { Note, VISIBLE_NOTE_FILTER } from '@/models/Note';
 import { Matiere } from '@/models/Matiere';
 import GradeReportView from '@/components/modules/GradeReportView';
 import GradeSimulator from '@/components/modules/GradeSimulator';
@@ -16,7 +16,7 @@ export default async function StudentGradesPage() {
   const userGroup = user?.groupe as any;
 
   // Find all subjects for this student's filiere/group
-  const notes = await Note.find({ etudiant: session.id }).populate('matiere');
+  const notes = await Note.find({ etudiant: session.id, ...VISIBLE_NOTE_FILTER }).populate('matiere');
   const allMatieres = await Matiere.find().sort({ code: 1 });
 
   // Map notes to each matiere

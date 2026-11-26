@@ -14,6 +14,7 @@ import GradeSheet, {
 } from '@/components/modules/GradeSheet';
 import GradesTable, { type GradeRow } from '@/components/modules/GradesTable';
 import { SimpleNote, computeSubjectAverage } from '@/lib/grade-utils';
+import { effectiveStatut } from '@/lib/grade-status';
 import { Bot } from 'lucide-react';
 
 export default async function TeacherGradesPage() {
@@ -51,6 +52,7 @@ export default async function TeacherGradesPage() {
       matiereCode: (a.matiere as any).code,
       groupeId: (a.groupe as any)._id.toString(),
       groupeNom: (a.groupe as any).nom,
+      verrouillee: Boolean((a.matiere as any).verrouillee),
     }));
   const sheetStudents: SheetStudent[] = students.map((s) => ({
     id: s._id.toString(),
@@ -62,7 +64,11 @@ export default async function TeacherGradesPage() {
   notes.forEach((n) => {
     const e = n.etudiant as any;
     const m = n.matiere as any;
-    existingGrades[`${e._id}:${m._id}:${n.type}`] = { valeur: n.valeur, commentaire: n.commentaire || '' };
+    existingGrades[`${e._id}:${m._id}:${n.type}`] = {
+      valeur: n.valeur,
+      commentaire: n.commentaire || '',
+      statut: effectiveStatut(n.statut),
+    };
     tableRows.push({
       id: n._id.toString(),
       etudiant: e.nom,
@@ -73,6 +79,7 @@ export default async function TeacherGradesPage() {
       valeur: n.valeur,
       commentaire: n.commentaire || '',
       date: new Date(n.date).toISOString(),
+      statut: effectiveStatut(n.statut),
     });
   });
 

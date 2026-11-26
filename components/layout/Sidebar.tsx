@@ -34,6 +34,7 @@ export default function Sidebar({ role }: SidebarProps) {
           { href: '/admin/matieres', label: 'Matières & Affectations', icon: BookOpen },
           { href: '/admin/schedule', label: 'Emploi du temps & Salles', icon: Calendar },
           { href: '/admin/annonces', label: 'Annonces Générales', icon: Megaphone },
+          { href: '/admin/notes', label: 'Notes & Verrouillage', icon: Award },
           { href: '/admin/agent', label: 'Agent Notes', icon: Bot },
         ];
       case 'teacher':

@@ -2,11 +2,25 @@
 
 import { useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { ClipboardList, Save, Loader2, CheckCircle2, AlertTriangle, Bot, RotateCcw, Trash2 } from 'lucide-react';
-import { saveGradesBulkAction } from '@/app/(modules)/grades/actions';
+import {
+  ClipboardList,
+  Save,
+  Loader2,
+  CheckCircle2,
+  AlertTriangle,
+  Bot,
+  RotateCcw,
+  Trash2,
+  Send,
+  Lock,
+  FileClock,
+} from 'lucide-react';
+import { publishLotAction, saveGradesBulkAction } from '@/app/(modules)/grades/actions';
 import type { BulkGradeResult } from '@/app/(modules)/grades/actions';
 
 type EvalType = 'DS' | 'TP' | 'examen';
+type Statut = 'brouillon' | 'publiee' | 'verrouillee';
+type SaveMode = 'brouillon' | 'publier';
 
 export interface SheetAffectation {
   id: string;
@@ -15,6 +29,7 @@ export interface SheetAffectation {
   matiereCode: string;
   groupeId: string;
   groupeNom: string;
+  verrouillee: boolean;
 }
 
 export interface SheetStudent {
@@ -24,13 +39,19 @@ export interface SheetStudent {
 }
 
 /** Existing grades keyed by `${etudiantId}:${matiereId}:${type}`. */
-export type ExistingGrades = Record<string, { valeur: number; commentaire: string }>;
+export type ExistingGrades = Record<string, { valeur: number; commentaire: string; statut: Statut }>;
 
 const TYPES: { value: EvalType; label: string }[] = [
   { value: 'DS', label: 'DS (30%)' },
   { value: 'TP', label: 'TP (20%)' },
   { value: 'examen', label: 'Examen (50%)' },
 ];
+
+const STATUT_BADGE: Record<Statut, { label: string; cls: string }> = {
+  brouillon: { label: 'Brouillon', cls: 'bg-amber-50 text-amber-800 border-amber-200' },
+  publiee: { label: 'Publiée', cls: 'bg-teal-50 text-teal-800 border-teal-200' },
+  verrouillee: { label: 'Verrouillée', cls: 'bg-slate-100 text-slate-600 border-slate-200' },
+};
 
 function parse(raw: string): number | null {
   if (raw.trim() === '') return null;
@@ -60,7 +81,7 @@ export default function GradeSheet({ affectations, students, existing }: Props) 
   const dataKey = rows
     .map((s) => {
       const e = existing[`${s.id}:${aff.matiereId}:${type}`];
-      return e ? `${e.valeur}|${e.commentaire}` : '-';
+      return e ? `${e.valeur}|${e.commentaire}|${e.statut}` : '-';
     })
     .join(',');
 
@@ -71,17 +92,17 @@ export default function GradeSheet({ affectations, students, existing }: Props) 
         <div>
           <h2 className="text-sm sm:text-base font-bold text-slate-800">Feuille de saisie des notes</h2>
           <p className="text-[11px] text-slate-500">
-            Saisissez les notes de tout un groupe puis enregistrez en une fois. Virgule acceptée (12,5), arrondi au quart
-            de point. Entrée = ligne suivante. Videz une case pour supprimer la note : une confirmation vous sera
-            demandée.
+            Enregistrez en brouillon (invisible pour les étudiants) puis publiez. Virgule acceptée (12,5), arrondi au
+            quart de point. Entrée = ligne suivante. Videz une case pour supprimer la note.
           </p>
         </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <label className="block">
+        <label className="block" htmlFor="sheet-affectation">
           <span className="block text-xs font-semibold text-slate-700 mb-1">Matière & groupe</span>
           <select
+            id="sheet-affectation"
             value={affId}
             onChange={(e) => {
               setAffId(e.target.value);
@@ -92,6 +113,7 @@ export default function GradeSheet({ affectations, students, existing }: Props) 
             {affectations.map((a) => (
               <option key={a.id} value={a.id}>
                 {a.matiereNom} — {a.groupeNom}
+                {a.verrouillee ? ' (verrouillée)' : ''}
               </option>
             ))}
           </select>
@@ -117,6 +139,13 @@ export default function GradeSheet({ affectations, students, existing }: Props) 
           </div>
         </div>
       </div>
+
+      {aff.verrouillee && (
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 flex items-center gap-2">
+          <Lock className="w-4 h-4 shrink-0" />
+          Matière verrouillée après délibération : les notes ne peuvent plus être modifiées que par l’administration.
+        </div>
+      )}
 
       <SheetBody
         key={`${aff.id}:${type}:${dataKey}`}
@@ -150,6 +179,7 @@ function SheetBody({
   const [pending, startTransition] = useTransition();
   const inputs = useRef<(HTMLInputElement | null)[]>([]);
 
+  const existingFor = (id: string) => existing[`${id}:${aff.matiereId}:${type}`];
   const initial = useMemo(
     () =>
       Object.fromEntries(
@@ -161,15 +191,18 @@ function SheetBody({
     [rows, existing, aff.matiereId, type]
   );
   const [values, setValues] = useState(initial);
-  const [confirming, setConfirming] = useState(false);
+  const [confirming, setConfirming] = useState<SaveMode | null>(null);
+
+  const isLocked = (id: string) => aff.verrouillee || existingFor(id)?.statut === 'verrouillee';
 
   // Existing grades whose cell has been emptied: they will be deleted on save.
   const deletions = rows.filter((s) => initial[s.id].valeur !== '' && values[s.id].valeur.trim() === '');
-
   const dirtyIds = rows
     .map((s) => s.id)
     .filter((id) => values[id].valeur !== initial[id].valeur || values[id].commentaire !== initial[id].commentaire);
   const invalidIds = rows.map((s) => s.id).filter((id) => Number.isNaN(parse(values[id].valeur)));
+  const draftsInLot = rows.filter((s) => existingFor(s.id)?.statut === 'brouillon').length;
+  const publishedEdited = dirtyIds.filter((id) => existingFor(id)?.statut === 'publiee').length;
 
   const filled = rows.map((s) => parse(values[s.id].valeur)).filter((v): v is number => v !== null && !Number.isNaN(v));
   const avg = filled.length ? filled.reduce((a, b) => a + b, 0) / filled.length : null;
@@ -177,24 +210,25 @@ function SheetBody({
 
   const update = (id: string, field: 'valeur' | 'commentaire', v: string) => {
     setResult(null);
-    setConfirming(false);
+    setConfirming(null);
     setValues((prev) => ({ ...prev, [id]: { ...prev[id], [field]: v } }));
   };
 
-  const requestSave = () => {
-    if (deletions.length > 0 && !confirming) {
-      setConfirming(true);
+  const requestSave = (mode: SaveMode) => {
+    if (deletions.length > 0 && confirming !== mode) {
+      setConfirming(mode);
       return;
     }
-    save();
+    save(mode);
   };
 
-  const save = () => {
-    setConfirming(false);
+  const save = (mode: SaveMode) => {
+    setConfirming(null);
     startTransition(async () => {
       const res = await saveGradesBulkAction({
         affectationId: aff.id,
         type,
+        mode,
         entries: dirtyIds.map((id) => ({ etudiant: id, ...values[id] })),
       });
       setResult(res);
@@ -202,9 +236,19 @@ function SheetBody({
     });
   };
 
+  const publishLot = () => {
+    startTransition(async () => {
+      const res = await publishLotAction({ affectationId: aff.id, type });
+      setResult(res);
+      if (res.published > 0) router.refresh();
+    });
+  };
+
   if (rows.length === 0) {
     return <p className="text-xs text-slate-400 py-4 text-center">Aucun étudiant dans ce groupe.</p>;
   }
+
+  const canSave = !pending && confirming === null && dirtyIds.length > 0 && invalidIds.length === 0;
 
   return (
     <div className="space-y-3">
@@ -220,6 +264,11 @@ function SheetBody({
         {below > 0 && (
           <span className="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 font-semibold">{below} note(s) &lt; 10</span>
         )}
+        {draftsInLot > 0 && (
+          <span className="px-2 py-1 rounded-lg bg-amber-50 text-amber-800 font-semibold">
+            {draftsInLot} brouillon(s) non publié(s)
+          </span>
+        )}
         {dirtyIds.length > 0 && (
           <span className="px-2 py-1 rounded-lg bg-amber-50 text-amber-800 font-semibold">
             {dirtyIds.length} modification(s) non enregistrée(s)
@@ -228,11 +277,12 @@ function SheetBody({
       </div>
 
       <div className="overflow-x-auto -mx-1">
-        <table className="w-full text-left text-xs min-w-[520px]">
+        <table className="w-full text-left text-xs min-w-[600px]">
           <thead>
             <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold uppercase text-[11px]">
               <th className="py-2 px-3">Étudiant</th>
               <th className="py-2 px-3 w-28">Note /20</th>
+              <th className="py-2 px-3 w-28">Statut</th>
               <th className="py-2 px-3">Commentaire</th>
             </tr>
           </thead>
@@ -243,6 +293,8 @@ function SheetBody({
               const invalid = Number.isNaN(parsed);
               const dirty = dirtyIds.includes(s.id);
               const low = parsed !== null && !invalid && parsed < 10;
+              const locked = isLocked(s.id);
+              const statut = existingFor(s.id)?.statut;
               return (
                 <tr key={s.id} className={dirty ? 'bg-amber-50/40' : ''}>
                   <td className="py-2 px-3 font-semibold text-slate-800">
@@ -259,6 +311,7 @@ function SheetBody({
                       inputMode="decimal"
                       value={v.valeur}
                       placeholder="—"
+                      disabled={locked}
                       aria-label={`Note de ${s.nom}`}
                       aria-invalid={invalid}
                       onChange={(e) => update(s.id, 'valeur', e.target.value)}
@@ -268,7 +321,7 @@ function SheetBody({
                           inputs.current[i + 1]?.focus();
                         }
                       }}
-                      className={`w-20 text-sm font-bold text-center rounded-lg border px-2 py-1.5 focus:outline-none focus:ring-2 ${
+                      className={`w-20 text-sm font-bold text-center rounded-lg border px-2 py-1.5 focus:outline-none focus:ring-2 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed ${
                         invalid
                           ? 'border-rose-400 bg-rose-50 text-rose-700 focus:ring-rose-400'
                           : low
@@ -278,12 +331,23 @@ function SheetBody({
                     />
                   </td>
                   <td className="py-2 px-3">
+                    {statut ? (
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-semibold ${STATUT_BADGE[statut].cls}`}>
+                        {statut === 'verrouillee' && <Lock className="w-3 h-3" />}
+                        {STATUT_BADGE[statut].label}
+                      </span>
+                    ) : (
+                      <span className="text-[10px] text-slate-300">—</span>
+                    )}
+                  </td>
+                  <td className="py-2 px-3">
                     <input
                       value={v.commentaire}
                       placeholder="Optionnel"
+                      disabled={locked}
                       aria-label={`Commentaire pour ${s.nom}`}
                       onChange={(e) => update(s.id, 'commentaire', e.target.value)}
-                      className="w-full text-xs rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-[#03c9d7]"
+                      className="w-full text-xs rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-[#03c9d7] disabled:bg-slate-100 disabled:cursor-not-allowed"
                     />
                   </td>
                 </tr>
@@ -296,32 +360,39 @@ function SheetBody({
       {result && <ResultBanner result={result} />}
 
       {confirming && deletions.length > 0 && (
-        <div role="alertdialog" aria-labelledby="confirm-delete-title" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-900 space-y-3">
+        <div
+          role="alertdialog"
+          aria-labelledby="confirm-delete-title"
+          className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-900 space-y-3"
+        >
           <p id="confirm-delete-title" className="flex items-center gap-2 font-bold text-sm">
             <Trash2 className="w-4 h-4" /> Confirmer la suppression de {deletions.length} note(s)
           </p>
           <ul className="space-y-1">
             {deletions.map((s) => (
               <li key={s.id}>
-                <span className="font-semibold">{s.nom}</span> : {initial[s.id].valeur}/20 ({type === 'examen' ? 'Examen' : type})
-                sera supprimée
+                <span className="font-semibold">{s.nom}</span> : {initial[s.id].valeur}/20 (
+                {type === 'examen' ? 'Examen' : type}) sera supprimée
               </li>
             ))}
           </ul>
           {dirtyIds.length > deletions.length && (
-            <p>Les {dirtyIds.length - deletions.length} autre(s) modification(s) seront enregistrées en même temps.</p>
+            <p>
+              Les {dirtyIds.length - deletions.length} autre(s) modification(s) seront{' '}
+              {confirming === 'publier' ? 'publiées' : 'enregistrées en brouillon'} en même temps.
+            </p>
           )}
           <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
             <button
               type="button"
-              onClick={() => setConfirming(false)}
+              onClick={() => setConfirming(null)}
               className="min-h-[40px] px-4 py-2 rounded-xl font-semibold bg-white border border-rose-200 hover:bg-rose-100"
             >
               Revenir à la saisie
             </button>
             <button
               type="button"
-              onClick={save}
+              onClick={() => save(confirming)}
               disabled={pending}
               className="min-h-[40px] px-4 py-2 rounded-xl font-semibold bg-rose-600 hover:bg-rose-700 text-white flex items-center justify-center gap-2 disabled:opacity-50"
             >
@@ -332,32 +403,61 @@ function SheetBody({
         </div>
       )}
 
-      <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-end gap-2">
-        {dirtyIds.length > 0 && (
+      {publishedEdited > 0 && (
+        <p className="text-[11px] text-amber-800">
+          Enregistrer en brouillon masquera {publishedEdited} note(s) déjà publiée(s) aux étudiants jusqu’à leur
+          nouvelle publication.
+        </p>
+      )}
+
+      {!aff.verrouillee && (
+        <div className="flex flex-col-reverse sm:flex-row sm:flex-wrap sm:items-center justify-end gap-2">
+          {dirtyIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setValues(initial);
+                setResult(null);
+                setConfirming(null);
+              }}
+              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center gap-2"
+            >
+              <RotateCcw className="w-4 h-4" /> Annuler les modifications
+            </button>
+          )}
+          {draftsInLot > 0 && dirtyIds.length === 0 && (
+            <button
+              type="button"
+              onClick={publishLot}
+              disabled={pending}
+              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-amber-500 hover:bg-amber-600 text-white flex items-center justify-center gap-2 disabled:opacity-50"
+            >
+              {pending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+              Publier tout le lot ({draftsInLot} brouillon{draftsInLot > 1 ? 's' : ''})
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => {
-              setValues(initial);
-              setResult(null);
-              setConfirming(false);
-            }}
-            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center gap-2"
+            onClick={() => requestSave('brouillon')}
+            disabled={!canSave}
+            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            <RotateCcw className="w-4 h-4" /> Annuler les modifications
+            <FileClock className="w-4 h-4" />
+            Enregistrer en brouillon{dirtyIds.length > 0 ? ` (${dirtyIds.length})` : ''}
           </button>
-        )}
-        <button
-          type="button"
-          onClick={requestSave}
-          disabled={pending || confirming || dirtyIds.length === 0 || invalidIds.length > 0}
-          className="min-h-[44px] px-5 py-2.5 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 bg-[#03c9d7] hover:bg-[#00b5b8] text-white shadow-md shadow-cyan-500/20 disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {pending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-          {invalidIds.length > 0
-            ? 'Corrigez les notes invalides'
-            : `Enregistrer ${dirtyIds.length > 0 ? `(${dirtyIds.length})` : ''}`}
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => requestSave('publier')}
+            disabled={!canSave}
+            className="min-h-[44px] px-5 py-2.5 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 bg-[#03c9d7] hover:bg-[#00b5b8] text-white shadow-md shadow-cyan-500/20 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {pending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            {invalidIds.length > 0
+              ? 'Corrigez les notes invalides'
+              : `Publier${dirtyIds.length > 0 ? ` (${dirtyIds.length})` : ''}`}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -370,18 +470,20 @@ function ResultBanner({ result }: { result: BulkGradeResult }) {
       </div>
     );
   }
-  const saved = result.created + result.updated;
+  const parts = [
+    result.published > 0 ? `${result.published} note(s) publiée(s)` : '',
+    result.drafts > 0 ? `${result.drafts} note(s) enregistrée(s) en brouillon` : '',
+    result.deleted > 0 ? `${result.deleted} note(s) supprimée(s)` : '',
+  ].filter(Boolean);
   return (
     <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900 space-y-1" role="status">
       <p className="flex items-center gap-2 font-semibold">
         <CheckCircle2 className="w-4 h-4" />
-        {[
-          saved > 0 ? `${saved} note(s) enregistrée(s) (${result.created} nouvelle(s), ${result.updated} modifiée(s))` : '',
-          result.deleted > 0 ? `${result.deleted} note(s) supprimée(s)` : '',
-        ]
-          .filter(Boolean)
-          .join(' • ') || 'Aucune modification à enregistrer'}
+        {parts.join(' • ') || 'Aucune modification à enregistrer'}
       </p>
+      {result.drafts > 0 && (
+        <p className="text-emerald-800">Les brouillons restent invisibles pour les étudiants et ne déclenchent pas l’agent.</p>
+      )}
       {result.notifications > 0 && (
         <p className="flex items-center gap-2 text-emerald-800">
           <Bot className="w-4 h-4" /> Agent notes : {result.notifications} notification(s) envoyée(s) aux étudiants et

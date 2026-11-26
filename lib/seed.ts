@@ -14,6 +14,7 @@ import { Annonce } from '@/models/Annonce';
 import { hashPassword } from './auth';
 import { Notification } from '@/models/Notification';
 import { AgentConfig } from '@/models/AgentConfig';
+import { NoteHistory } from '@/models/NoteHistory';
 import { invalidateAgentConfigCache } from './agent-config';
 import { runGradeAgentScan } from './grade-agent';
 
@@ -42,6 +43,7 @@ export async function seedDatabase(force: boolean = false) {
       Annonce.deleteMany({}),
       Notification.deleteMany({}),
       AgentConfig.deleteMany({}),
+      NoteHistory.deleteMany({}),
     ]);
   }
 
@@ -308,6 +310,36 @@ export async function seedDatabase(force: boolean = false) {
   // Nour (moyenne)
   await Note.create({ valeur: 11.5, type: 'DS', etudiant: studentNour._id, matiere: matWeb._id });
   await Note.create({ valeur: 12.0, type: 'TP', etudiant: studentNour._id, matiere: matWeb._id });
+
+  // Lot en brouillon (démo publication) : DS de NoSQL saisi par Pr. Dupont, pas encore publié.
+  // Invisible pour les étudiants ; sa publication déclenche l'agent (Nour < 10, Sarah ≥ 16).
+  await Note.create({ valeur: 14.0, type: 'DS', statut: 'brouillon', etudiant: studentAli._id, matiere: matNoSQL._id });
+  await Note.create({ valeur: 8.5, type: 'DS', statut: 'brouillon', etudiant: studentNour._id, matiere: matNoSQL._id });
+  await Note.create({ valeur: 16.5, type: 'DS', statut: 'brouillon', etudiant: studentSarah._id, matiere: matNoSQL._id });
+
+  // Historique initial de chaque note (auteur : enseignant de la matière).
+  const auteurParMatiere = new Map([
+    [matWeb._id.toString(), profDupont._id],
+    [matNoSQL._id.toString(), profDupont._id],
+    [matAlgo._id.toString(), profBenali._id],
+  ]);
+  const seededNotes = await Note.find();
+  await NoteHistory.insertMany(
+    seededNotes.map((n) => ({
+      noteId: n._id,
+      etudiant: n.etudiant,
+      matiere: n.matiere,
+      type: n.type,
+      action: 'creation',
+      ancienneValeur: null,
+      nouvelleValeur: n.valeur,
+      ancienStatut: null,
+      nouveauStatut: n.statut,
+      auteur: auteurParMatiere.get(n.matiere.toString()) ?? admin._id,
+      date: n.createdAt,
+      motif: 'Données de démonstration',
+    }))
+  );
 
   // 10. Absences
   // Ali: 1 absence justifiée

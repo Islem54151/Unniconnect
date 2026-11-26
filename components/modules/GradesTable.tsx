@@ -2,8 +2,9 @@
 
 import { useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { Search, Trash2, Loader2 } from 'lucide-react';
+import { Search, Trash2, Loader2, History, Lock } from 'lucide-react';
 import { deleteGradeAction } from '@/app/(modules)/grades/actions';
+import GradeHistoryPanel from './GradeHistoryPanel';
 
 export interface GradeRow {
   id: string;
@@ -15,7 +16,14 @@ export interface GradeRow {
   valeur: number;
   commentaire: string;
   date: string;
+  statut: 'brouillon' | 'publiee' | 'verrouillee';
 }
+
+const STATUT_PILL: Record<GradeRow['statut'], { label: string; cls: string }> = {
+  brouillon: { label: 'Brouillon', cls: 'bg-amber-50 text-amber-800' },
+  publiee: { label: 'Publiée', cls: 'bg-teal-50 text-teal-800' },
+  verrouillee: { label: 'Verrouillée', cls: 'bg-slate-100 text-slate-600' },
+};
 
 type SortKey = 'date' | 'etudiant' | 'valeur';
 
@@ -28,6 +36,7 @@ export default function GradesTable({ rows, matieres }: { rows: GradeRow[]; mati
   const [sort, setSort] = useState<SortKey>('date');
   const [deleting, setDeleting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [historyOf, setHistoryOf] = useState<GradeRow | null>(null);
   const [, startTransition] = useTransition();
 
   const filtered = useMemo(() => {
@@ -115,13 +124,14 @@ export default function GradesTable({ rows, matieres }: { rows: GradeRow[]; mati
       {error && <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-2.5">{error}</p>}
 
       <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs min-w-[640px]">
+        <table className="w-full text-left text-xs min-w-[720px]">
           <thead>
             <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold uppercase text-[11px]">
               <th className="py-2.5 px-3">Étudiant</th>
               <th className="py-2.5 px-3">Matière</th>
               <th className="py-2.5 px-3">Type</th>
               <th className="py-2.5 px-3">Note</th>
+              <th className="py-2.5 px-3">Statut</th>
               <th className="py-2.5 px-3">Commentaire</th>
               <th className="py-2.5 px-3">Date</th>
               <th className="py-2.5 px-3 text-right">Action</th>
@@ -130,7 +140,7 @@ export default function GradesTable({ rows, matieres }: { rows: GradeRow[]; mati
           <tbody className="divide-y divide-slate-100">
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={7} className="py-6 text-center text-slate-400">
+                <td colSpan={8} className="py-6 text-center text-slate-400">
                   Aucune note ne correspond aux filtres.
                 </td>
               </tr>
@@ -150,19 +160,34 @@ export default function GradesTable({ rows, matieres }: { rows: GradeRow[]; mati
                     {n.valeur}/20
                   </span>
                 </td>
+                <td className="py-2.5 px-3">
+                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${STATUT_PILL[n.statut].cls}`}>
+                    {n.statut === 'verrouillee' && <Lock className="w-3 h-3" />}
+                    {STATUT_PILL[n.statut].label}
+                  </span>
+                </td>
                 <td className="py-2.5 px-3 text-slate-500 italic max-w-xs truncate" title={n.commentaire}>
                   {n.commentaire || '-'}
                 </td>
                 <td className="py-2.5 px-3 text-slate-400 font-mono text-[11px]">
                   {new Date(n.date).toLocaleDateString('fr-FR')}
                 </td>
-                <td className="py-2.5 px-3 text-right">
+                <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => setHistoryOf(n)}
+                    className="p-1.5 text-slate-400 hover:text-[#03c9d7] rounded"
+                    title="Historique de la note"
+                    aria-label={`Historique de la note de ${n.etudiant}`}
+                  >
+                    <History className="w-3.5 h-3.5" />
+                  </button>
                   <button
                     type="button"
                     onClick={() => remove(n)}
-                    disabled={deleting === n.id}
-                    className="p-1.5 text-slate-400 hover:text-rose-600 rounded disabled:opacity-50"
-                    title="Supprimer la note"
+                    disabled={deleting === n.id || n.statut === 'verrouillee'}
+                    className="p-1.5 text-slate-400 hover:text-rose-600 rounded disabled:opacity-40 disabled:hover:text-slate-400 disabled:cursor-not-allowed"
+                    title={n.statut === 'verrouillee' ? 'Note verrouillée : suppression réservée à l’administration' : 'Supprimer la note'}
                     aria-label={`Supprimer la note de ${n.etudiant}`}
                   >
                     {deleting === n.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
@@ -173,6 +198,14 @@ export default function GradesTable({ rows, matieres }: { rows: GradeRow[]; mati
           </tbody>
         </table>
       </div>
+
+      {historyOf && (
+        <GradeHistoryPanel
+          noteId={historyOf.id}
+          title={`${historyOf.etudiant} • ${historyOf.matiere} • ${historyOf.type}`}
+          onClose={() => setHistoryOf(null)}
+        />
+      )}
     </section>
   );
 }

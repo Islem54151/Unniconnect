@@ -1,6 +1,11 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
 
 export type TypeEvaluation = 'DS' | 'TP' | 'examen';
+export type StatutNote = 'brouillon' | 'publiee' | 'verrouillee';
+export const STATUTS_NOTE: StatutNote[] = ['brouillon', 'publiee', 'verrouillee'];
+
+/** Filter for grades visible to students. Grades created before the status field existed count as published. */
+export const VISIBLE_NOTE_FILTER = { statut: { $ne: 'brouillon' } } as const;
 
 export interface INote extends Document {
   valeur: number;
@@ -9,6 +14,7 @@ export interface INote extends Document {
   etudiant: mongoose.Types.ObjectId;
   matiere: mongoose.Types.ObjectId;
   commentaire?: string;
+  statut: StatutNote;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -30,6 +36,7 @@ const NoteSchema = new Schema<INote>(
     etudiant: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     matiere: { type: Schema.Types.ObjectId, ref: 'Matiere', required: true },
     commentaire: { type: String, default: '' },
+    statut: { type: String, enum: ['brouillon', 'publiee', 'verrouillee'], default: 'publiee', index: true },
   },
   { timestamps: true }
 );

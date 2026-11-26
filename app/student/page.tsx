@@ -2,7 +2,7 @@ import connectToDatabase from '@/lib/mongodb';
 import { requireAuth } from '@/lib/auth';
 import { User } from '@/models/User';
 import { Seance } from '@/models/Seance';
-import { Note } from '@/models/Note';
+import { Note, VISIBLE_NOTE_FILTER } from '@/models/Note';
 import { Absence } from '@/models/Absence';
 import { Annonce } from '@/models/Annonce';
 import Link from 'next/link';
@@ -44,7 +44,7 @@ export default async function StudentDashboard() {
   const nextSeance = seances.find((s) => s.jour === currentDay) || seances[0];
 
   // 2. Grades: same rule as the transcript (DS 30% / TP 20% / Exam 50%, then subject coefficients)
-  const notes = await Note.find({ etudiant: session.id }).populate('matiere');
+  const notes = await Note.find({ etudiant: session.id, ...VISIBLE_NOTE_FILTER }).populate('matiere');
   const bySubject = new Map<string, { nom: string; coefficient: number; notes: SimpleNote[] }>();
   notes.forEach((n) => {
     const m = n.matiere as any;

@@ -9,6 +9,7 @@ import connectToDatabase from './mongodb';
 import { Note, StatutNote, TypeEvaluation } from '@/models/Note';
 import { Matiere } from '@/models/Matiere';
 import { NoteHistory, ActionHistorique } from '@/models/NoteHistory';
+import { Reclamation } from '@/models/Reclamation';
 import { checkGradeEdit, effectiveStatut, isPublicationEvent, lastPublishedValue, Role } from './grade-status';
 import { runGradeAgent } from './grade-agent';
 import { groupsOfStudents, recomputeRisks } from './grade-risk-server';
@@ -237,6 +238,10 @@ export interface LockResult {
 /** Locks subjects after deliberation. Refused while drafts remain, so nothing is locked unpublished. */
 export async function lockMatieres(matiereIds: string[], actor: Actor, motif = ''): Promise<LockResult> {
   await connectToDatabase();
+  const openClaims = await Reclamation.countDocuments({ matiere: { $in: matiereIds }, statut: 'ouverte' });
+  if (openClaims > 0) {
+    throw new GradeRuleError(`${openClaims} réclamation(s) en cours : elles doivent être traitées avant le verrouillage.`);
+  }
   const drafts = await Note.countDocuments({ matiere: { $in: matiereIds }, statut: 'brouillon' });
   if (drafts > 0) {
     throw new GradeRuleError(

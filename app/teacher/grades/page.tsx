@@ -4,6 +4,9 @@ import { Affectation } from '@/models/Affectation';
 import { User } from '@/models/User';
 import { Note } from '@/models/Note';
 import { RiskScore } from '@/models/RiskScore';
+import { Reclamation } from '@/models/Reclamation';
+import TeacherReclamations, { type TeacherReclamationItem } from '@/components/modules/TeacherReclamations';
+import { evalLabel } from '@/lib/grade-utils';
 import { runGradeAgentScanAction } from '@/app/(modules)/grades/actions';
 import SubmitButton from '@/components/ui/SubmitButton';
 import ClassGradeStats, { type SubjectStats } from '@/components/modules/ClassGradeStats';
@@ -90,6 +93,31 @@ export default async function TeacherGradesPage() {
     const m = a.matiere as any;
     if (m?._id) uniqueMatieres.set(m._id.toString(), m);
   });
+
+  // Complaints on the grades of this teacher's subject + group pairs.
+  const reclamationDocs = await Reclamation.find({
+    matiere: { $in: matiereIds },
+    etudiant: { $in: students.map((s) => s._id) },
+  })
+    .populate('etudiant', 'nom')
+    .populate('matiere', 'nom')
+    .sort({ createdAt: -1 })
+    .lean();
+  const reclamations: TeacherReclamationItem[] = reclamationDocs
+    .filter((r) => allowedPairs.has(`${String((r.matiere as any)?._id)}:${groupOfStudent.get(String((r.etudiant as any)?._id))}`))
+    .map((r) => ({
+      id: String(r._id),
+      etudiant: (r.etudiant as any)?.nom ?? 'Étudiant',
+      matiere: (r.matiere as any)?.nom ?? 'Matière',
+      type: evalLabel(r.type),
+      valeurContestee: r.valeurContestee,
+      valeurActuelle: notes.find((n) => n._id.toString() === String(r.note))?.valeur ?? null,
+      motif: r.motif,
+      statut: r.statut,
+      reponse: r.reponse,
+      nouvelleValeur: r.nouvelleValeur,
+      createdAt: new Date(r.createdAt).toISOString(),
+    }));
 
   // Failure-risk scores (computed by the agent on published grades), per subject.
   const riskScores = await RiskScore.find({
@@ -200,6 +228,8 @@ export default async function TeacherGradesPage() {
       </div>
 
       <ClassGradeStats stats={stats} />
+
+      <TeacherReclamations items={reclamations} />
 
       <GradeSheet affectations={sheetAffectations} students={sheetStudents} existing={existingGrades} />
 

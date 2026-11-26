@@ -5,6 +5,14 @@ import { Note, VISIBLE_NOTE_FILTER } from '@/models/Note';
 import { Matiere } from '@/models/Matiere';
 import GradeReportView from '@/components/modules/GradeReportView';
 import GradeSimulator from '@/components/modules/GradeSimulator';
+import StudentReclamations, {
+  type EligibleNote,
+  type StudentReclamationItem,
+} from '@/components/modules/StudentReclamations';
+import { Reclamation } from '@/models/Reclamation';
+import { getAgentConfig } from '@/lib/agent-config';
+import { effectiveStatut } from '@/lib/grade-status';
+import { evalLabel } from '@/lib/grade-utils';
 
 
 
@@ -78,6 +86,30 @@ export default async function StudentGradesPage() {
   else if (moyenneGenerale >= 12) mention = 'Assez Bien';
   else if (moyenneGenerale >= 10) mention = 'Passable';
 
+  // Complaints: published grades that are not locked and have no open complaint can be contested.
+  const [reclamationDocs, config] = await Promise.all([
+    Reclamation.find({ etudiant: session.id }).populate('matiere', 'nom').sort({ createdAt: -1 }).lean(),
+    getAgentConfig(),
+  ]);
+  const openNoteIds = new Set(reclamationDocs.filter((r) => r.statut === 'ouverte').map((r) => String(r.note)));
+  const eligibles: EligibleNote[] = notes
+    .filter((n) => effectiveStatut(n.statut) === 'publiee' && !openNoteIds.has(n._id.toString()))
+    .map((n) => ({
+      noteId: n._id.toString(),
+      label: `${(n.matiere as any)?.nom ?? 'Matière'} • ${evalLabel(n.type)} • ${n.valeur}/20`,
+    }));
+  const reclamations: StudentReclamationItem[] = reclamationDocs.map((r) => ({
+    id: String(r._id),
+    matiere: (r.matiere as unknown as { nom?: string })?.nom ?? 'Matière',
+    type: evalLabel(r.type),
+    valeurContestee: r.valeurContestee,
+    motif: r.motif,
+    statut: r.statut,
+    reponse: r.reponse,
+    nouvelleValeur: r.nouvelleValeur,
+    createdAt: new Date(r.createdAt).toISOString(),
+  }));
+
   return (
     <div className="space-y-6">
       <GradeReportView
@@ -91,6 +123,7 @@ export default async function StudentGradesPage() {
         totalCreditsRequis={totalCreditsRequis}
       />
       <GradeSimulator matieres={matieresSummaries} />
+      <StudentReclamations eligibles={eligibles} reclamations={reclamations} motifMin={config.reclamations.motifMin} />
     </div>
   );
 }

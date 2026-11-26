@@ -26,6 +26,7 @@ function toValues(doc: Partial<AgentConfigValues> | null | undefined): AgentConf
       ...(doc?.risque ?? {}),
       poids: { ...DEFAULT_AGENT_CONFIG.risque.poids, ...(doc?.risque?.poids ?? {}) },
     },
+    reclamations: { ...DEFAULT_AGENT_CONFIG.reclamations, ...(doc?.reclamations ?? {}) },
   };
 }
 
@@ -73,5 +74,8 @@ export function validateAgentConfig(v: AgentConfigValues): AgentConfigValidation
   }
   errors.push(...validateAnomalyConfig(v.anomalies));
   errors.push(...validateRiskConfig(v.risque));
+  if (!(Number.isInteger(v.reclamations.motifMin) && v.reclamations.motifMin >= 0 && v.reclamations.motifMin <= 500)) {
+    errors.push('La longueur minimale du motif de réclamation doit être un entier entre 0 et 500.');
+  }
   return { ok: errors.length === 0, errors };
 }

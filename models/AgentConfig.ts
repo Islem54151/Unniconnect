@@ -26,6 +26,7 @@ export interface AgentConfigValues {
   digestHeure: number;
   anomalies: AnomalyConfig;
   risque: RiskConfig;
+  reclamations: { motifMin: number };
 }
 
 export const DEFAULT_AGENT_CONFIG: AgentConfigValues = {
@@ -68,6 +69,7 @@ export const DEFAULT_AGENT_CONFIG: AgentConfigValues = {
     seuilModere: 35,
     seuilEleve: 65,
   },
+  reclamations: { motifMin: 10 },
 };
 
 export interface IAgentConfig extends Document, AgentConfigValues {
@@ -112,6 +114,10 @@ const AgentConfigSchema = new Schema<IAgentConfig>(
     digestHeure: { type: Number, default: DEFAULT_AGENT_CONFIG.digestHeure, min: 0, max: 23 },
     anomalies: { type: new Schema(anomaliesShape, { _id: false }), default: () => ({}) },
     risque: { type: new Schema(risqueShape, { _id: false }), default: () => ({}) },
+    reclamations: {
+      type: new Schema({ motifMin: { type: Number, default: DEFAULT_AGENT_CONFIG.reclamations.motifMin } }, { _id: false }),
+      default: () => ({}),
+    },
     digestDernierEnvoi: { type: Date, default: null },
   },
   { timestamps: true }

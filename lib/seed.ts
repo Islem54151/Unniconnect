@@ -16,6 +16,7 @@ import { Notification } from '@/models/Notification';
 import { AgentConfig } from '@/models/AgentConfig';
 import { NoteHistory } from '@/models/NoteHistory';
 import { RiskScore } from '@/models/RiskScore';
+import { Reclamation } from '@/models/Reclamation';
 import { invalidateAgentConfigCache } from './agent-config';
 import { runGradeAgentScan } from './grade-agent';
 
@@ -44,6 +45,7 @@ export async function seedDatabase(force: boolean = false) {
       Annonce.deleteMany({}),
       Notification.deleteMany({}),
       RiskScore.deleteMany({}),
+      Reclamation.deleteMany({}),
       AgentConfig.deleteMany({}),
       NoteHistory.deleteMany({}),
     ]);
@@ -343,6 +345,30 @@ export async function seedDatabase(force: boolean = false) {
       motif: 'Données de démonstration',
     }))
   );
+
+  // Réclamation ouverte de Nour sur son TP de Développement Web (démo lot 5).
+  const noteTpNour = await Note.findOne({ etudiant: studentNour._id, matiere: matWeb._id, type: 'TP' });
+  if (noteTpNour) {
+    const rec = await Reclamation.create({
+      note: noteTpNour._id,
+      etudiant: studentNour._id,
+      matiere: matWeb._id,
+      type: 'TP',
+      valeurContestee: noteTpNour.valeur,
+      motif: 'La partie « mode hors ligne » (question 4) n’a pas été comptée alors qu’elle fonctionne dans mon dépôt.',
+    });
+    await Notification.create({
+      destinataire: profDupont._id,
+      type: 'reclamation',
+      gravite: 'avertissement',
+      titre: 'Nouvelle réclamation : Nour Hammami (Développement Web Avancé & Mobile (PWA/Next.js))',
+      message: `Nour Hammami conteste sa note de TP (${noteTpNour.valeur}/20) : « ${rec.motif} »`,
+      lien: '/teacher/grades#reclamations',
+      etudiant: studentNour._id,
+      matiere: matWeb._id,
+      dedupeKey: `reclamation:ouverte:${rec._id}:${profDupont._id}`,
+    });
+  }
 
   // 10. Absences
   // Ali: 1 absence justifiée

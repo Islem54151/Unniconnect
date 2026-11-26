@@ -63,6 +63,7 @@ export async function saveAgentConfigAction(
       seuilModere: num(formData, 'risque_seuilModere'),
       seuilEleve: num(formData, 'risque_seuilEleve'),
     },
+    reclamations: { motifMin: num(formData, 'reclamations_motifMin') },
   };
 
   const check = validateAgentConfig(values);

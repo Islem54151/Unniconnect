@@ -237,6 +237,25 @@ export default function AgentConfigForm({ config, smtpConfigured, dernierEnvoi, 
         </section>
 
         <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm space-y-4">
+          <h2 className="text-sm sm:text-base font-bold text-slate-800 border-b border-slate-100 pb-3">Réclamations</h2>
+          <label htmlFor="reclamations_motifMin" className="block sm:max-w-xs">
+            <span className="block text-xs font-semibold text-slate-700 mb-1">Longueur minimale du motif (caractères)</span>
+            <input
+              id="reclamations_motifMin"
+              name="reclamations_motifMin"
+              type="number"
+              min="0"
+              max="500"
+              step="1"
+              required
+              defaultValue={config.reclamations.motifMin}
+              className={inputCls}
+            />
+            <span className="block text-[11px] text-slate-500 mt-1">L’étudiant doit expliquer sa réclamation.</span>
+          </label>
+        </section>
+
+        <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm space-y-4">
           <h2 className="text-sm sm:text-base font-bold text-slate-800 border-b border-slate-100 pb-3">
             Email récapitulatif des alertes critiques
           </h2>

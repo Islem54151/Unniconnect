@@ -8,6 +8,7 @@ import { Affectation } from '@/models/Affectation';
 import { User } from '@/models/User';
 import { requireAuth, SessionPayload } from '@/lib/auth';
 import { runGradeAgentScan } from '@/lib/grade-agent';
+import { canManageGrade } from '@/lib/grade-access';
 import { analyzeLot } from '@/lib/grade-anomalies-server';
 import type { Anomaly } from '@/lib/grade-anomalies';
 import {
@@ -32,17 +33,6 @@ function parseGrade(raw: string): number | null {
 
 const actorOf = (s: SessionPayload): Actor => ({ id: s.id, role: s.role });
 
-/**
- * RÈGLE MÉTIER : un enseignant ne gère que les notes des étudiants des groupes
- * auxquels il est affecté pour cette matière.
- */
-async function canManageGrade(session: SessionPayload, etudiantId: string, matiereId: string) {
-  if (session.role === 'admin') return true;
-  const student = await User.findOne({ _id: etudiantId, role: 'student' }).select('groupe');
-  if (!student?.groupe) return false;
-  const aff = await Affectation.exists({ enseignant: session.id, matiere: matiereId, groupe: student.groupe });
-  return Boolean(aff);
-}
 
 function revalidateGradeViews() {
   revalidatePath('/teacher/grades');

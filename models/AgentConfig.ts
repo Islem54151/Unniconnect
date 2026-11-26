@@ -33,6 +33,8 @@ export interface AgentConfigValues {
   rattrapage: { sessionOuverte: boolean; regle: RattrapageRegle };
   /** Deliberation rules (LMD), see lib/lmd.ts. */
   lmd: LmdConfig & { pointsJuryMax: number };
+  /** Student analytics: the quartile is hidden when the class is smaller (privacy). */
+  analytique: { tailleMinQuartile: number };
 }
 
 export const DEFAULT_AGENT_CONFIG: AgentConfigValues = {
@@ -87,6 +89,7 @@ export const DEFAULT_AGENT_CONFIG: AgentConfigValues = {
     fourchetteHaute: 10,
     pointsJuryMax: 1,
   },
+  analytique: { tailleMinQuartile: 5 },
 };
 
 export interface IAgentConfig extends Document, AgentConfigValues {
@@ -141,6 +144,13 @@ const AgentConfigSchema = new Schema<IAgentConfig>(
           sessionOuverte: { type: Boolean, default: false },
           regle: { type: String, enum: ['remplace', 'maximum'], default: 'remplace' },
         },
+        { _id: false }
+      ),
+      default: () => ({}),
+    },
+    analytique: {
+      type: new Schema(
+        { tailleMinQuartile: { type: Number, default: DEFAULT_AGENT_CONFIG.analytique.tailleMinQuartile } },
         { _id: false }
       ),
       default: () => ({}),

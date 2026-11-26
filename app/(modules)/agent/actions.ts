@@ -78,6 +78,7 @@ export async function saveAgentConfigAction(
       fourchetteHaute: num(formData, 'lmd_fourchetteHaute'),
       pointsJuryMax: num(formData, 'lmd_pointsJuryMax'),
     },
+    analytique: { tailleMinQuartile: num(formData, 'analytique_tailleMinQuartile') },
   };
 
   const check = validateAgentConfig(values);

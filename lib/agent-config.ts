@@ -30,6 +30,7 @@ function toValues(doc: Partial<AgentConfigValues> | null | undefined): AgentConf
     reclamations: { ...DEFAULT_AGENT_CONFIG.reclamations, ...(doc?.reclamations ?? {}) },
     rattrapage: { ...DEFAULT_AGENT_CONFIG.rattrapage, ...(doc?.rattrapage ?? {}) },
     lmd: { ...DEFAULT_AGENT_CONFIG.lmd, ...(doc?.lmd ?? {}) },
+    analytique: { ...DEFAULT_AGENT_CONFIG.analytique, ...(doc?.analytique ?? {}) },
   };
 }
 
@@ -40,7 +41,7 @@ export async function getAgentConfig(options: { fresh?: boolean } = {}): Promise
   const doc = await AgentConfig.findOneAndUpdate(
     { cle: 'default' },
     { $setOnInsert: { cle: 'default' } },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
   ).lean();
   const value = toValues(doc as Partial<AgentConfigValues> | null);
   cache = { value, at: Date.now() };
@@ -83,5 +84,8 @@ export function validateAgentConfig(v: AgentConfigValues): AgentConfigValidation
   if (!['remplace', 'maximum'].includes(v.rattrapage.regle)) errors.push('Règle de rattrapage inconnue.');
   errors.push(...validateLmdConfig(v.lmd));
   if (!(v.lmd.pointsJuryMax >= 0 && v.lmd.pointsJuryMax <= 5)) errors.push('Le maximum de points de jury doit être entre 0 et 5.');
+  if (!(Number.isInteger(v.analytique.tailleMinQuartile) && v.analytique.tailleMinQuartile >= 4)) {
+    errors.push('La taille minimale de classe pour le quartile doit être un entier ≥ 4.');
+  }
   return { ok: errors.length === 0, errors };
 }

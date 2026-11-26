@@ -7,6 +7,10 @@ import GradeReportView from '@/components/modules/GradeReportView';
 import GradeSimulator from '@/components/modules/GradeSimulator';
 import OfficialTranscripts from '@/components/modules/OfficialTranscripts';
 import { semestersOf } from '@/lib/releve';
+import RevisionPlan from '@/components/modules/RevisionPlan';
+import StudentProgress from '@/components/modules/StudentProgress';
+import { progression, quartileOf, revisionPlan } from '@/lib/grade-analytics';
+import type { Quartile } from '@/lib/grade-analytics';
 import StudentReclamations, {
   type EligibleNote,
   type StudentReclamationItem,
@@ -114,6 +118,64 @@ export default async function StudentGradesPage() {
     createdAt: new Date(r.createdAt).toISOString(),
   }));
 
+  // ---- Progression, anonymous positioning and revision plan (lib/grade-analytics.ts) ----
+  const points = progression(
+    notes.map((n) => ({
+      type: n.type,
+      evaluation: codeOf(n),
+      valeur: n.valeur,
+      absence: n.absence ?? null,
+      date: new Date(n.date).toISOString(),
+      matiereId: matiereOf(n)?._id?.toString() ?? '',
+      matiere: matiereOf(n)?.nom ?? 'Matière',
+      evaluationLabel: labelOf(n),
+    })),
+    matieresSummaries.map((m) => ({ id: m._id, coefficient: m.coefficient, evaluations: m.evaluations }))
+  );
+
+  // Class averages are computed here and never sent to the browser: only the quartile is.
+  const classmates = user?.groupe
+    ? await User.find({ role: 'student', groupe: user.groupe }).select('_id').lean()
+    : [];
+  const classNotes = await Note.find({ etudiant: { $in: classmates.map((c) => c._id) }, ...VISIBLE_NOTE_FILTER })
+    .select('etudiant matiere type evaluation valeur absence')
+    .lean();
+  const minSize = config.analytique.tailleMinQuartile;
+  const classAverage = (sid: string, m: (typeof matieresSummaries)[number]) =>
+    computeSubjectAverage(
+      classNotes.filter((n) => String(n.etudiant) === sid && String(n.matiere) === m._id),
+      m.evaluations,
+      calc
+    );
+  const quartiles: { nom: string; quartile: Quartile | null }[] = [];
+  const generalOf = (sid: string) => {
+    let sum = 0;
+    let coef = 0;
+    for (const m of matieresSummaries) {
+      const a = classAverage(sid, m);
+      if (a === null) continue;
+      sum += a * m.coefficient;
+      coef += m.coefficient;
+    }
+    return coef > 0 ? sum / coef : null;
+  };
+  const generals = classmates.map((c) => generalOf(String(c._id))).filter((v): v is number => v !== null);
+  const myGeneral = generalOf(session.id);
+  quartiles.push({ nom: 'Moyenne générale', quartile: myGeneral === null ? null : quartileOf(myGeneral, generals, minSize) });
+  for (const m of matieresSummaries) {
+    const mine = classAverage(session.id, m);
+    if (mine === null) continue;
+    const others = classmates.map((c) => classAverage(String(c._id), m)).filter((v): v is number => v !== null);
+    quartiles.push({ nom: m.nom, quartile: quartileOf(mine, others, minSize) });
+  }
+
+  const plan = config.rattrapage.sessionOuverte
+    ? []
+    : revisionPlan(
+        matieresSummaries.map((m) => ({ id: m._id, nom: m.nom, coefficient: m.coefficient, evaluations: m.evaluations, notes: m.notes })),
+        PASS_MARK
+      );
+
   return (
     <div className="space-y-6">
       <GradeReportView
@@ -132,6 +194,8 @@ export default async function StudentGradesPage() {
         rattrapage={config.rattrapage}
         seuil={PASS_MARK}
       />
+      <RevisionPlan items={plan} seuil={PASS_MARK} />
+      <StudentProgress points={points} seuil={PASS_MARK} quartiles={quartiles} tailleMin={minSize} />
       <StudentReclamations eligibles={eligibles} reclamations={reclamations} motifMin={config.reclamations.motifMin} />
     </div>
   );

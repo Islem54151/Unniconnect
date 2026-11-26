@@ -43,6 +43,7 @@ export default function Sidebar({ role }: SidebarProps) {
           { href: '/teacher', label: 'Tableau de bord', icon: LayoutDashboard },
           { href: '/teacher/absences', label: 'Feuille d’Appel & Offline', icon: ClipboardCheck },
           { href: '/teacher/grades', label: 'Saisie des Notes', icon: Award },
+          { href: '/teacher/analytics', label: 'Analytique des notes', icon: Layers },
           { href: '/teacher/justificatifs', label: 'Justificatifs', icon: FileCheck2 },
           { href: '/teacher/schedule', label: 'Mon Emploi du temps', icon: Calendar },
           { href: '/teacher/at-risk', label: 'Étudiants à Risque (IA)', icon: AlertTriangle },

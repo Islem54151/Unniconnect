@@ -168,6 +168,23 @@ export async function seedDatabase(force: boolean = false) {
     telephone: '+216 55 777 888',
   });
 
+  // Deux étudiants de plus dans GL1 : avec 6 étudiants notés, le positionnement par quartile
+  // (masqué sous 5 étudiants pour l'anonymat) devient visible dans la démo.
+  const studentAmine = await User.create({
+    nom: 'Amine Ben Ahmed',
+    email: 'etudiant.amine@uniconnect.tn',
+    password: studentPassword,
+    role: 'student',
+    groupe: groupGL1._id,
+  });
+  const studentLina = await User.create({
+    nom: 'Lina Mansouri',
+    email: 'etudiant.lina@uniconnect.tn',
+    password: studentPassword,
+    role: 'student',
+    groupe: groupGL1._id,
+  });
+
   // 5. Matières
   const matWeb = await Matiere.create({
     nom: 'Développement Web Avancé & Mobile (PWA/Next.js)',
@@ -348,6 +365,16 @@ export async function seedDatabase(force: boolean = false) {
   // Nour (moyenne)
   await Note.create({ valeur: 11.5, type: 'DS', etudiant: studentNour._id, matiere: matWeb._id });
   await Note.create({ valeur: 12.0, type: 'TP', etudiant: studentNour._id, matiere: matWeb._id });
+  // Amine (bon) : semestre 12,55 ; Lina (juste) : Web 10,3, Algo 9 → semestre 9,72 (hors fourchette des cas limites).
+  await Note.create({ valeur: 13.0, type: 'DS', etudiant: studentAmine._id, matiere: matWeb._id });
+  await Note.create({ valeur: 14.0, type: 'TP', etudiant: studentAmine._id, matiere: matWeb._id });
+  await Note.create({ valeur: 12.0, type: 'DS', etudiant: studentAmine._id, matiere: matAlgo._id });
+  await Note.create({ valeur: 11.0, type: 'DS', evaluation: 'DS2', etudiant: studentAmine._id, matiere: matAlgo._id });
+  await Note.create({ valeur: 9.5, type: 'DS', etudiant: studentLina._id, matiere: matWeb._id });
+  await Note.create({ valeur: 11.5, type: 'TP', etudiant: studentLina._id, matiere: matWeb._id });
+  await Note.create({ valeur: 10.0, type: 'DS', etudiant: studentLina._id, matiere: matAlgo._id });
+  await Note.create({ valeur: 8.0, type: 'DS', evaluation: 'DS2', etudiant: studentLina._id, matiere: matAlgo._id });
+
   // Cas limite pour le jury : Algorithmique 7,5 → semestre (11,7 × 11 + 7,5 × 9) / 20 = 9,81.
   await Note.create({ valeur: 7.5, type: 'DS', etudiant: studentNour._id, matiere: matAlgo._id });
   await Note.create({ valeur: 7.5, type: 'DS', evaluation: 'DS2', etudiant: studentNour._id, matiere: matAlgo._id });

@@ -64,10 +64,10 @@ export function lastPublishedValue(entries: HistoryLike[]): number | null {
  * (first publication, or a published value that changed).
  */
 export function isPublicationEvent(
-  before: { valeur: number; statut: StatutNote } | null,
-  after: { valeur: number; statut: StatutNote }
+  before: { valeur: number; statut: StatutNote; absence?: 'ABS' | 'ABJ' | null } | null,
+  after: { valeur: number; statut: StatutNote; absence?: 'ABS' | 'ABJ' | null }
 ): boolean {
   if (after.statut === 'brouillon') return false;
   if (!before || before.statut === 'brouillon') return true;
-  return before.valeur !== after.valeur;
+  return before.valeur !== after.valeur || (before.absence ?? null) !== (after.absence ?? null);
 }

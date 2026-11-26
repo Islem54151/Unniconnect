@@ -6,7 +6,6 @@ import { Note } from '@/models/Note';
 import { RiskScore } from '@/models/RiskScore';
 import { Reclamation } from '@/models/Reclamation';
 import TeacherReclamations, { type TeacherReclamationItem } from '@/components/modules/TeacherReclamations';
-import { evalLabel } from '@/lib/grade-utils';
 import { runGradeAgentScanAction } from '@/app/(modules)/grades/actions';
 import SubmitButton from '@/components/ui/SubmitButton';
 import ClassGradeStats, { type SubjectStats } from '@/components/modules/ClassGradeStats';
@@ -17,7 +16,15 @@ import GradeSheet, {
   type SheetStudent,
 } from '@/components/modules/GradeSheet';
 import GradesTable, { type GradeRow } from '@/components/modules/GradesTable';
-import { SimpleNote, computeSubjectAverage } from '@/lib/grade-utils';
+import {
+  SimpleNote,
+  codeOf,
+  computeSubjectAverage,
+  evaluationLabel,
+  evaluationsOf,
+
+} from '@/lib/grade-utils';
+import { getAgentConfig } from '@/lib/agent-config';
 import { effectiveStatut } from '@/lib/grade-status';
 import { Bot } from 'lucide-react';
 
@@ -46,6 +53,10 @@ export default async function TeacherGradesPage() {
     return allowedPairs.has(`${mid}:${groupOfStudent.get(sid)}`);
   });
 
+  const config = await getAgentConfig();
+  const calc = { rattrapage: config.rattrapage.regle };
+  const evalsOfMatiere = (m: any) => evaluationsOf(m).map((e) => ({ code: e.code, type: e.type, libelle: e.libelle, poids: e.poids }));
+
   // ---- Data for the grade sheet and the filterable table ----
   const sheetAffectations: SheetAffectation[] = affectations
     .filter((a) => (a.matiere as any)?._id && (a.groupe as any)?._id)
@@ -57,6 +68,7 @@ export default async function TeacherGradesPage() {
       groupeId: (a.groupe as any)._id.toString(),
       groupeNom: (a.groupe as any).nom,
       verrouillee: Boolean((a.matiere as any).verrouillee),
+      evaluations: evalsOfMatiere(a.matiere),
     }));
   const sheetStudents: SheetStudent[] = students.map((s) => ({
     id: s._id.toString(),
@@ -68,8 +80,9 @@ export default async function TeacherGradesPage() {
   notes.forEach((n) => {
     const e = n.etudiant as any;
     const m = n.matiere as any;
-    existingGrades[`${e._id}:${m._id}:${n.type}`] = {
+    existingGrades[`${e._id}:${m._id}:${codeOf(n)}`] = {
       valeur: n.valeur,
+      absence: n.absence ?? null,
       commentaire: n.commentaire || '',
       statut: effectiveStatut(n.statut),
     };
@@ -79,8 +92,9 @@ export default async function TeacherGradesPage() {
       groupe: (students.find((s) => s._id.toString() === e._id.toString())?.groupe as any)?.nom || '',
       matiereId: m._id.toString(),
       matiere: m.nom,
-      type: n.type,
+      type: evaluationLabel(codeOf(n), evaluationsOf(m)),
       valeur: n.valeur,
+      absence: n.absence ?? null,
       commentaire: n.commentaire || '',
       date: new Date(n.date).toISOString(),
       statut: effectiveStatut(n.statut),
@@ -109,7 +123,7 @@ export default async function TeacherGradesPage() {
       id: String(r._id),
       etudiant: (r.etudiant as any)?.nom ?? 'Étudiant',
       matiere: (r.matiere as any)?.nom ?? 'Matière',
-      type: evalLabel(r.type),
+      type: evaluationLabel(r.evaluation || r.type, evaluationsOf(uniqueMatieres.get(String((r.matiere as any)?._id)))),
       valeurContestee: r.valeurContestee,
       valeurActuelle: notes.find((n) => n._id.toString() === String(r.note))?.valeur ?? null,
       motif: r.motif,
@@ -141,13 +155,14 @@ export default async function TeacherGradesPage() {
       if (!e?._id) return;
       const k = e._id.toString();
       if (!perStudent.has(k)) perStudent.set(k, { nom: e.nom, notes: [] });
-      perStudent.get(k)!.notes.push({ type: n.type, valeur: n.valeur });
+      perStudent.get(k)!.notes.push({ type: n.type, evaluation: n.evaluation, valeur: n.valeur, absence: n.absence });
     });
     const averages = [...perStudent.values()]
-      .map((p) => ({ nom: p.nom, moyenne: computeSubjectAverage(p.notes) }))
+      .map((p) => ({ nom: p.nom, moyenne: computeSubjectAverage(p.notes, evaluationsOf(m), calc) }))
       .filter((p): p is { nom: string; moyenne: number } => p.moyenne !== null);
 
-    const values = subjectNotes.map((n) => n.valeur);
+    // Distribution of the grades entered (ABS/ABJ are not grades).
+    const values = subjectNotes.filter((n) => !n.absence).map((n) => n.valeur);
     const bins = [
       { label: '0–5', count: values.filter((v) => v < 5).length },
       { label: '5–10', count: values.filter((v) => v >= 5 && v < 10).length },
@@ -186,8 +201,8 @@ export default async function TeacherGradesPage() {
     groupe: (students.find((s) => s._id.toString() === (n.etudiant as any)?._id?.toString())?.groupe as any)?.nom || '',
     matiere: (n.matiere as any)?.nom || '',
     code: (n.matiere as any)?.code || '',
-    type: n.type,
-    valeur: n.valeur,
+    type: evaluationLabel(codeOf(n), evaluationsOf(n.matiere as any)),
+    valeur: n.absence ? n.absence : n.valeur,
     commentaire: n.commentaire || '',
     date: new Date(n.date).toLocaleDateString('fr-FR'),
   }));
@@ -231,7 +246,12 @@ export default async function TeacherGradesPage() {
 
       <TeacherReclamations items={reclamations} />
 
-      <GradeSheet affectations={sheetAffectations} students={sheetStudents} existing={existingGrades} />
+      <GradeSheet
+        affectations={sheetAffectations}
+        students={sheetStudents}
+        existing={existingGrades}
+        sessionRattrapage={config.rattrapage.sessionOuverte}
+      />
 
       <GradesTable
         rows={tableRows}

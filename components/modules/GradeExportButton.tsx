@@ -9,7 +9,7 @@ export interface ExportRow {
   matiere: string;
   code: string;
   type: string;
-  valeur: number;
+  valeur: number | string;
   commentaire: string;
   date: string;
 }

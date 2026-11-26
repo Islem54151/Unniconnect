@@ -8,6 +8,7 @@ export interface IReclamation extends Document {
   etudiant: mongoose.Types.ObjectId;
   matiere: mongoose.Types.ObjectId;
   type: TypeEvaluation;
+  evaluation: string;
   /** Grade value when the complaint was opened. */
   valeurContestee: number;
   motif: string;
@@ -26,7 +27,8 @@ const ReclamationSchema = new Schema<IReclamation>(
     note: { type: Schema.Types.ObjectId, ref: 'Note', required: true },
     etudiant: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     matiere: { type: Schema.Types.ObjectId, ref: 'Matiere', required: true, index: true },
-    type: { type: String, enum: ['DS', 'TP', 'examen'], required: true },
+    type: { type: String, enum: ['DS', 'TP', 'examen', 'rattrapage'], required: true },
+    evaluation: { type: String, default: '' },
     valeurContestee: { type: Number, required: true },
     motif: { type: String, required: true, trim: true },
     statut: { type: String, enum: ['ouverte', 'acceptee', 'rejetee'], default: 'ouverte' },

@@ -11,7 +11,15 @@ import StudentRiskCard from '@/components/modules/StudentRiskCard';
 import { RiskScore } from '@/models/RiskScore';
 import { riskAdvice } from '@/lib/grade-risk';
 import { getNotificationsForUser } from '@/lib/notifications';
-import { PASS_MARK, SimpleNote, computeSubjectAverage, requiredExamGrade } from '@/lib/grade-utils';
+import {
+  PASS_MARK,
+  SimpleNote,
+  computeSubjectAverage,
+  evaluationsOf,
+  requiredExamGrade,
+} from '@/lib/grade-utils';
+import type { EvaluationDef } from '@/lib/grade-utils';
+import { getAgentConfig } from '@/lib/agent-config';
 import {
   Calendar,
   Award,
@@ -46,27 +54,33 @@ export default async function StudentDashboard() {
 
   const nextSeance = seances.find((s) => s.jour === currentDay) || seances[0];
 
-  // 2. Grades: same rule as the transcript (DS 30% / TP 20% / Exam 50%, then subject coefficients)
-  const notes = await Note.find({ etudiant: session.id, ...VISIBLE_NOTE_FILTER }).populate('matiere');
-  const bySubject = new Map<string, { nom: string; coefficient: number; notes: SimpleNote[] }>();
+  // 2. Grades: same rule as the transcript (each subject's evaluation scheme, then subject coefficients)
+  const [notes, agentConfig] = await Promise.all([
+    Note.find({ etudiant: session.id, ...VISIBLE_NOTE_FILTER }).populate('matiere'),
+    getAgentConfig(),
+  ]);
+  const calc = { rattrapage: agentConfig.rattrapage.regle };
+  const bySubject = new Map<string, { nom: string; coefficient: number; evaluations: EvaluationDef[]; notes: SimpleNote[] }>();
   notes.forEach((n) => {
     const m = n.matiere as any;
     if (!m?._id) return;
     const key = m._id.toString();
-    if (!bySubject.has(key)) bySubject.set(key, { nom: m.nom, coefficient: m.coefficient || 1, notes: [] });
-    bySubject.get(key)!.notes.push({ type: n.type, valeur: n.valeur });
+    if (!bySubject.has(key)) {
+      bySubject.set(key, { nom: m.nom, coefficient: m.coefficient || 1, evaluations: evaluationsOf(m), notes: [] });
+    }
+    bySubject.get(key)!.notes.push({ type: n.type, evaluation: n.evaluation, valeur: n.valeur, absence: n.absence });
   });
 
   let totalWeighted = 0;
   let totalCoeff = 0;
   const subjectsBelow: { nom: string; moyenne: number; examNeeded: number | null }[] = [];
   bySubject.forEach((s) => {
-    const avg = computeSubjectAverage(s.notes);
+    const avg = computeSubjectAverage(s.notes, s.evaluations, calc);
     if (avg === null) return;
     totalWeighted += avg * s.coefficient;
     totalCoeff += s.coefficient;
     if (avg < PASS_MARK) {
-      subjectsBelow.push({ nom: s.nom, moyenne: avg, examNeeded: requiredExamGrade(s.notes) });
+      subjectsBelow.push({ nom: s.nom, moyenne: avg, examNeeded: requiredExamGrade(s.notes, PASS_MARK, s.evaluations) });
     }
   });
   const moyenneGenerale = totalCoeff > 0 ? totalWeighted / totalCoeff : 0;

@@ -8,6 +8,7 @@ import { Seance } from '@/models/Seance';
 import { Absence } from '@/models/Absence';
 import { Note, VISIBLE_NOTE_FILTER } from '@/models/Note';
 import { Group } from '@/models/Group';
+import { computeSubjectAverage, evaluationsOf } from '@/lib/grade-utils';
 import {
   analyzeStudentRisk,
   answerAssistantQuery,
@@ -55,18 +56,12 @@ export async function detectAtRiskStudentsAction(matiereId?: string) {
 
       // Grades in this subject
       const notes = await Note.find({ etudiant: st._id, matiere: mat._id, ...VISIBLE_NOTE_FILTER });
-      let moyenne = 0;
-      if (notes.length > 0) {
-        // Weighted average: DS 30%, TP 20%, examen 50%
-        let totalWeight = 0;
-        let weightedSum = 0;
-        for (const n of notes) {
-          const w = n.type === 'examen' ? 0.5 : n.type === 'DS' ? 0.3 : 0.2;
-          weightedSum += n.valeur * w;
-          totalWeight += w;
-        }
-        moyenne = totalWeight > 0 ? weightedSum / totalWeight : 0;
-      }
+      // Same calculation as everywhere else: the subject's evaluation scheme (lib/grade-utils.ts).
+      const moyenne =
+        computeSubjectAverage(
+          notes.map((n) => ({ type: n.type, evaluation: n.evaluation, valeur: n.valeur, absence: n.absence })),
+          evaluationsOf(mat)
+        ) ?? 0;
 
       // Analyze if at risk (high absence or low grades)
       if (tauxAbsence >= 15 || (notes.length > 0 && moyenne < 10)) {

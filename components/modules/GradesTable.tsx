@@ -12,7 +12,9 @@ export interface GradeRow {
   groupe: string;
   matiereId: string;
   matiere: string;
-  type: 'DS' | 'TP' | 'examen';
+  /** Evaluation label within the subject (e.g. « DS 2 »). */
+  type: string;
+  absence: 'ABS' | 'ABJ' | null;
   valeur: number;
   commentaire: string;
   date: string;
@@ -46,7 +48,7 @@ export default function GradesTable({ rows, matieres }: { rows: GradeRow[]; mati
         (!needle || r.etudiant.toLowerCase().includes(needle)) &&
         (!matiere || r.matiereId === matiere) &&
         (!type || r.type === type) &&
-        (!onlyLow || r.valeur < 10)
+        (!onlyLow || r.absence === 'ABS' || (!r.absence && r.valeur < 10))
     );
     return [...list].sort((a, b) =>
       sort === 'etudiant'
@@ -58,7 +60,7 @@ export default function GradesTable({ rows, matieres }: { rows: GradeRow[]; mati
   }, [rows, q, matiere, type, onlyLow, sort]);
 
   const remove = (row: GradeRow) => {
-    if (!window.confirm(`Supprimer la note de ${row.type} de ${row.etudiant} (${row.valeur}/20) en ${row.matiere} ?`)) {
+    if (!window.confirm(`Supprimer la note de ${row.type} de ${row.etudiant} (${row.absence ?? `${row.valeur}/20`}) en ${row.matiere} ?`)) {
       return;
     }
     setDeleting(row.id);
@@ -105,10 +107,12 @@ export default function GradesTable({ rows, matieres }: { rows: GradeRow[]; mati
           ))}
         </select>
         <select value={type} onChange={(e) => setType(e.target.value)} className={selectCls} aria-label="Type">
-          <option value="">Tous les types</option>
-          <option value="DS">DS</option>
-          <option value="TP">TP</option>
-          <option value="examen">Examen</option>
+          <option value="">Toutes les évaluations</option>
+          {[...new Set(rows.map((r) => r.type))].sort().map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
         </select>
         <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)} className={selectCls} aria-label="Tri">
           <option value="date">Plus récentes</option>
@@ -156,8 +160,12 @@ export default function GradesTable({ rows, matieres }: { rows: GradeRow[]; mati
                   <span className="font-mono px-2 py-0.5 rounded-md bg-slate-100 font-bold text-slate-700">{n.type}</span>
                 </td>
                 <td className="py-2.5 px-3">
-                  <span className={`font-black text-sm ${n.valeur >= 10 ? 'text-[#03c9d7]' : 'text-rose-600'}`}>
-                    {n.valeur}/20
+                  <span
+                    className={`font-black text-sm ${
+                      n.absence === 'ABJ' ? 'text-slate-500' : !n.absence && n.valeur >= 10 ? 'text-[#03c9d7]' : 'text-rose-600'
+                    }`}
+                  >
+                    {n.absence ?? `${n.valeur}/20`}
                   </span>
                 </td>
                 <td className="py-2.5 px-3">

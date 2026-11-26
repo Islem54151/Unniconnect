@@ -1,6 +1,7 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
 import type { AnomalyConfig } from '@/lib/grade-anomalies';
 import type { RiskConfig } from '@/lib/grade-risk';
+import type { RattrapageRegle } from '@/lib/grade-utils';
 
 /** Rules of the grade agent that can be switched on or off by the admin. */
 export const AGENT_RULES = [
@@ -27,6 +28,8 @@ export interface AgentConfigValues {
   anomalies: AnomalyConfig;
   risque: RiskConfig;
   reclamations: { motifMin: number };
+  /** Resit session: while open, teachers enter resit grades and the simulator switches to resit mode. */
+  rattrapage: { sessionOuverte: boolean; regle: RattrapageRegle };
 }
 
 export const DEFAULT_AGENT_CONFIG: AgentConfigValues = {
@@ -70,6 +73,7 @@ export const DEFAULT_AGENT_CONFIG: AgentConfigValues = {
     seuilEleve: 65,
   },
   reclamations: { motifMin: 10 },
+  rattrapage: { sessionOuverte: false, regle: 'remplace' },
 };
 
 export interface IAgentConfig extends Document, AgentConfigValues {
@@ -116,6 +120,16 @@ const AgentConfigSchema = new Schema<IAgentConfig>(
     risque: { type: new Schema(risqueShape, { _id: false }), default: () => ({}) },
     reclamations: {
       type: new Schema({ motifMin: { type: Number, default: DEFAULT_AGENT_CONFIG.reclamations.motifMin } }, { _id: false }),
+      default: () => ({}),
+    },
+    rattrapage: {
+      type: new Schema(
+        {
+          sessionOuverte: { type: Boolean, default: false },
+          regle: { type: String, enum: ['remplace', 'maximum'], default: 'remplace' },
+        },
+        { _id: false }
+      ),
       default: () => ({}),
     },
     digestDernierEnvoi: { type: Date, default: null },

@@ -6,7 +6,7 @@
  */
 import mongoose from 'mongoose';
 import connectToDatabase from './mongodb';
-import { Note, StatutNote, TypeEvaluation } from '@/models/Note';
+import { Note, AbsenceNote, StatutNote, TypeEvaluation } from '@/models/Note';
 import { Matiere } from '@/models/Matiere';
 import { NoteHistory, ActionHistorique } from '@/models/NoteHistory';
 import { Reclamation } from '@/models/Reclamation';
@@ -26,7 +26,9 @@ export interface PublicationEvent {
   etudiantId: string;
   matiereId: string;
   type: TypeEvaluation;
+  evaluation: string;
   valeur: number;
+  absence: AbsenceNote | null;
   previousValeur: number | null;
 }
 
@@ -35,16 +37,21 @@ async function writeHistory(entry: {
   etudiant: mongoose.Types.ObjectId | string;
   matiere: mongoose.Types.ObjectId | string;
   type: TypeEvaluation;
+  evaluation: string;
   action: ActionHistorique;
   ancienneValeur: number | null;
   nouvelleValeur: number | null;
   ancienStatut: StatutNote | null;
   nouveauStatut: StatutNote | null;
+  ancienneAbsence?: AbsenceNote | null;
+  nouvelleAbsence?: AbsenceNote | null;
   auteur: string;
   motif?: string;
 }) {
   await NoteHistory.create({ ...entry, motif: entry.motif ?? '', date: new Date() });
 }
+
+const evalOf = (n: { evaluation?: string; type: TypeEvaluation }) => n.evaluation || n.type;
 
 async function previousPublished(noteId: mongoose.Types.ObjectId | string): Promise<number | null> {
   const entries = await NoteHistory.find({ noteId }).select('date nouvelleValeur nouveauStatut').lean();
@@ -60,7 +67,11 @@ export interface SaveGradeInput {
   etudiant: string;
   matiere: string;
   type: TypeEvaluation;
+  /** Evaluation code within the subject (defaults to the type). */
+  evaluation?: string;
   valeur: number;
+  /** ABS (counted 0) or ABJ (excluded); the stored value is then 0. */
+  absence?: AbsenceNote | null;
   commentaire: string;
   /** Requested status. Ignored for locked grades, which stay locked. */
   statut: 'brouillon' | 'publiee';
@@ -76,22 +87,23 @@ export interface SaveGradeResult {
 
 export async function saveGrade(input: SaveGradeInput): Promise<SaveGradeResult> {
   await connectToDatabase();
-  const { etudiant, matiere, type, valeur, commentaire, actor, motif } = input;
-  const existing = await Note.findOne({ etudiant, matiere, type });
+  const { etudiant, matiere, type, commentaire, actor, motif } = input;
+  const evaluation = input.evaluation || type;
+  const absence = input.absence ?? null;
+  const valeur = absence ? 0 : input.valeur;
+  const existing = await Note.findOne({ etudiant, matiere, evaluation });
   const matiereLocked = await isMatiereLocked(matiere);
 
   const check = checkGradeEdit({ role: actor.role, statut: existing?.statut, matiereVerrouillee: matiereLocked, motif });
   if (!check.ok) throw new GradeRuleError(check.error);
 
-  const before = existing ? { valeur: existing.valeur, statut: effectiveStatut(existing.statut) } : null;
+  const before = existing
+    ? { valeur: existing.valeur, statut: effectiveStatut(existing.statut), absence: existing.absence ?? null }
+    : null;
   const targetStatut: StatutNote = check.locked ? 'verrouillee' : input.statut;
+  const sameValue = before !== null && before.valeur === valeur && before.absence === absence;
 
-  if (
-    existing &&
-    before!.valeur === valeur &&
-    (existing.commentaire || '') === commentaire &&
-    before!.statut === targetStatut
-  ) {
+  if (existing && sameValue && (existing.commentaire || '') === commentaire && before!.statut === targetStatut) {
     return { status: 'unchanged', noteId: existing._id.toString(), publication: null };
   }
 
@@ -100,13 +112,24 @@ export async function saveGrade(input: SaveGradeInput): Promise<SaveGradeResult>
   let noteId: mongoose.Types.ObjectId;
   if (existing) {
     existing.valeur = valeur;
+    existing.absence = absence;
     existing.commentaire = commentaire;
     existing.statut = targetStatut;
     existing.date = new Date();
     await existing.save();
     noteId = existing._id as mongoose.Types.ObjectId;
   } else {
-    const created = await Note.create({ etudiant, matiere, type, valeur, commentaire, statut: targetStatut, date: new Date() });
+    const created = await Note.create({
+      etudiant,
+      matiere,
+      type,
+      evaluation,
+      valeur,
+      absence,
+      commentaire,
+      statut: targetStatut,
+      date: new Date(),
+    });
     noteId = created._id as mongoose.Types.ObjectId;
   }
 
@@ -115,21 +138,24 @@ export async function saveGrade(input: SaveGradeInput): Promise<SaveGradeResult>
     etudiant,
     matiere,
     type,
-    action: !existing ? 'creation' : before!.valeur === valeur ? 'statut' : 'modification',
+    evaluation,
+    action: !existing ? 'creation' : sameValue ? 'statut' : 'modification',
     ancienneValeur: before?.valeur ?? null,
     nouvelleValeur: valeur,
     ancienStatut: before?.statut ?? null,
     nouveauStatut: targetStatut,
+    ancienneAbsence: before?.absence ?? null,
+    nouvelleAbsence: absence,
     auteur: actor.id,
     motif,
   });
 
-  const after = { valeur, statut: targetStatut };
+  const after = { valeur, statut: targetStatut, absence };
   return {
     status: existing ? 'updated' : 'created',
     noteId: noteId.toString(),
     publication: isPublicationEvent(before, after)
-      ? { etudiantId: etudiant, matiereId: matiere, type, valeur, previousValeur: prevPublished }
+      ? { etudiantId: etudiant, matiereId: matiere, type, evaluation, valeur, absence, previousValeur: prevPublished }
       : null,
   };
 }
@@ -152,20 +178,22 @@ export async function deleteGrade(noteId: string, actor: Actor, motif?: string):
     etudiant: note.etudiant,
     matiere: note.matiere,
     type: note.type,
+    evaluation: evalOf(note),
     action: 'suppression',
     ancienneValeur: note.valeur,
     nouvelleValeur: null,
     ancienStatut: effectiveStatut(note.statut),
     nouveauStatut: null,
+    ancienneAbsence: note.absence ?? null,
     auteur: actor.id,
     motif,
   });
   return true;
 }
 
-/** Publishes every draft matching the filter (one subject, a set of students, one evaluation type). */
+/** Publishes every draft matching the filter (one subject, a set of students, one evaluation). */
 export async function publishDrafts(
-  filter: { matiere: string; etudiants: string[]; type: TypeEvaluation },
+  filter: { matiere: string; etudiants: string[]; evaluation: string },
   actor: Actor
 ): Promise<PublicationEvent[]> {
   await connectToDatabase();
@@ -174,7 +202,7 @@ export async function publishDrafts(
   }
   const drafts = await Note.find({
     matiere: filter.matiere,
-    type: filter.type,
+    evaluation: filter.evaluation,
     etudiant: { $in: filter.etudiants },
     statut: 'brouillon',
   });
@@ -188,18 +216,23 @@ export async function publishDrafts(
       etudiant: d.etudiant,
       matiere: d.matiere,
       type: d.type,
+      evaluation: evalOf(d),
       action: 'statut',
       ancienneValeur: d.valeur,
       nouvelleValeur: d.valeur,
       ancienStatut: 'brouillon',
       nouveauStatut: 'publiee',
+      ancienneAbsence: d.absence ?? null,
+      nouvelleAbsence: d.absence ?? null,
       auteur: actor.id,
     });
     events.push({
       etudiantId: d.etudiant.toString(),
       matiereId: d.matiere.toString(),
       type: d.type,
+      evaluation: evalOf(d),
       valeur: d.valeur,
+      absence: d.absence ?? null,
       previousValeur: prev,
     });
   }
@@ -258,6 +291,7 @@ export async function lockMatieres(matiereIds: string[], actor: Actor, motif = '
       etudiant: n.etudiant,
       matiere: n.matiere,
       type: n.type,
+      evaluation: evalOf(n),
       action: 'statut',
       ancienneValeur: n.valeur,
       nouvelleValeur: n.valeur,
@@ -284,6 +318,7 @@ export async function unlockMatieres(matiereIds: string[], actor: Actor, motif: 
       etudiant: n.etudiant,
       matiere: n.matiere,
       type: n.type,
+      evaluation: evalOf(n),
       action: 'statut',
       ancienneValeur: n.valeur,
       nouvelleValeur: n.valeur,

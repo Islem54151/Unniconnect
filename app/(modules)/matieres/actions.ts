@@ -6,6 +6,15 @@ import { Matiere } from '@/models/Matiere';
 import { Affectation } from '@/models/Affectation';
 import { Seance } from '@/models/Seance';
 import { requireAuth } from '@/lib/auth';
+import { Note } from '@/models/Note';
+import { recomputeRisks } from '@/lib/grade-risk-server';
+import {
+  RATTRAPAGE_CODE,
+  assignEvaluationCodes,
+  evaluationLabel,
+  evaluationsOf,
+  validateEvaluations,
+} from '@/lib/grade-utils';
 
 /* --- MATIÈRES --- */
 export async function createMatiereAction(formData: FormData) {
@@ -94,4 +103,52 @@ export async function deleteAffectationAction(formData: FormData) {
   await Affectation.findByIdAndDelete(id);
   revalidatePath('/admin/matieres');
   return { success: true, message: 'Affectation supprimée avec succès.' };
+}
+
+/* --- ÉVALUATIONS ET PONDÉRATIONS --- */
+export interface EvaluationsResult {
+  success: boolean;
+  message: string;
+  errors: string[];
+}
+
+/**
+ * Remplace le schéma d'évaluations d'une matière. Les codes existants sont conservés ;
+ * une évaluation qui a déjà des notes ne peut pas être supprimée. Les scores de risque
+ * sont recalculés car les moyennes changent.
+ */
+export async function updateEvaluationsAction(input: {
+  matiereId: string;
+  rows: { code?: string; type: 'DS' | 'TP' | 'examen'; libelle: string; poids: number }[];
+}): Promise<EvaluationsResult> {
+  await requireAuth(['admin']);
+  await connectToDatabase();
+
+  const matiere = await Matiere.findById(input.matiereId);
+  if (!matiere) return { success: false, message: 'Matière introuvable.', errors: [] };
+  if (matiere.verrouillee) {
+    return { success: false, message: 'Matière verrouillée après délibération : pondérations non modifiables.', errors: [] };
+  }
+
+  const rows = input.rows.map((r) => ({ ...r, poids: Number(r.poids) }));
+  const defs = assignEvaluationCodes(rows);
+  const errors = validateEvaluations(defs);
+
+  const usedCodes: string[] = await Note.distinct('evaluation', { matiere: matiere._id });
+  const removed = usedCodes.filter((c) => c !== RATTRAPAGE_CODE && !defs.some((d) => d.code === c));
+  if (removed.length > 0) {
+    const labels = removed.map((c) => evaluationLabel(c, evaluationsOf(matiere)));
+    errors.push(`Impossible de supprimer une évaluation qui a déjà des notes : ${labels.join(', ')}.`);
+  }
+  if (errors.length > 0) return { success: false, message: 'Les pondérations n’ont pas été enregistrées.', errors };
+
+  matiere.evaluations = defs;
+  await matiere.save();
+  await recomputeRisks();
+
+  revalidatePath('/admin/matieres');
+  revalidatePath('/teacher/grades');
+  revalidatePath('/student/grades');
+  revalidatePath('/student');
+  return { success: true, message: `Pondérations de « ${matiere.nom} » enregistrées.`, errors: [] };
 }

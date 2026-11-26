@@ -18,7 +18,7 @@ const STATUT_LABELS: Record<string, string> = {
   verrouillee: 'Verrouillée',
 };
 
-const fmt = (v: number | null) => (v === null ? '—' : `${v}/20`);
+const fmt = (v: number | null, absence?: string | null) => (absence ? absence : v === null ? '—' : `${v}/20`);
 
 interface Props {
   noteId: string;
@@ -93,7 +93,7 @@ export default function GradeHistoryPanel({ noteId, title, onClose }: Props) {
                       </>
                     ) : (
                       <>
-                        {fmt(h.ancienneValeur)} → {fmt(h.nouvelleValeur)}
+                        {fmt(h.ancienneValeur, h.ancienneAbsence)} → {fmt(h.nouvelleValeur, h.nouvelleAbsence)}
                         {h.nouveauStatut && <span className="text-slate-400"> ({STATUT_LABELS[h.nouveauStatut]})</span>}
                       </>
                     )}

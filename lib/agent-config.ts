@@ -27,6 +27,7 @@ function toValues(doc: Partial<AgentConfigValues> | null | undefined): AgentConf
       poids: { ...DEFAULT_AGENT_CONFIG.risque.poids, ...(doc?.risque?.poids ?? {}) },
     },
     reclamations: { ...DEFAULT_AGENT_CONFIG.reclamations, ...(doc?.reclamations ?? {}) },
+    rattrapage: { ...DEFAULT_AGENT_CONFIG.rattrapage, ...(doc?.rattrapage ?? {}) },
   };
 }
 
@@ -77,5 +78,6 @@ export function validateAgentConfig(v: AgentConfigValues): AgentConfigValidation
   if (!(Number.isInteger(v.reclamations.motifMin) && v.reclamations.motifMin >= 0 && v.reclamations.motifMin <= 500)) {
     errors.push('La longueur minimale du motif de réclamation doit être un entier entre 0 et 500.');
   }
+  if (!['remplace', 'maximum'].includes(v.rattrapage.regle)) errors.push('Règle de rattrapage inconnue.');
   return { ok: errors.length === 0, errors };
 }

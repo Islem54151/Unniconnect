@@ -5,6 +5,7 @@ import connectToDatabase from '@/lib/mongodb';
 import { requireAuth } from '@/lib/auth';
 import { Matiere } from '@/models/Matiere';
 import { Note } from '@/models/Note';
+import { parseGradeInput } from '@/lib/grade-utils';
 import {
   GradeRuleError,
   lockMatieres,
@@ -75,15 +76,20 @@ export async function adminUpdateGradeAction(input: {
   await connectToDatabase();
   const note = await Note.findById(input.noteId);
   if (!note) return { success: false, message: 'Note introuvable.' };
-  const v = Number(String(input.valeur).trim().replace(',', '.'));
-  if (!Number.isFinite(v) || v < 0 || v > 20) return { success: false, message: 'La note doit être comprise entre 0 et 20.' };
-  const valeur = Math.round(v * 4) / 4;
+  const parsed = parseGradeInput(input.valeur);
+  if (parsed.kind !== 'value' && parsed.kind !== 'absence') {
+    return { success: false, message: 'La note doit être comprise entre 0 et 20, ou valoir ABS / ABJ.' };
+  }
+  const valeur = parsed.kind === 'value' ? parsed.valeur : 0;
+  const absence = parsed.kind === 'absence' ? parsed.absence : null;
   return guard(
     async () => {
       const res = await saveGrade({
         etudiant: note.etudiant.toString(),
         matiere: note.matiere.toString(),
         type: note.type,
+        evaluation: note.evaluation || note.type,
+        absence,
         valeur,
         commentaire: note.commentaire || '',
         statut: 'publiee',
@@ -93,6 +99,6 @@ export async function adminUpdateGradeAction(input: {
       if (res.publication) await notifyPublications([res.publication]);
       return res;
     },
-    (r) => (r.status === 'unchanged' ? 'Aucune modification.' : `Note corrigée (${valeur}/20). Motif enregistré dans l’historique.`)
+    (r) => (r.status === 'unchanged' ? 'Aucune modification.' : `Note corrigée (${absence ?? `${valeur}/20`}). Motif enregistré dans l’historique.`)
   );
 }

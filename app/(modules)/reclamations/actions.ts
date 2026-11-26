@@ -13,7 +13,7 @@ import { getAgentConfig } from '@/lib/agent-config';
 import { canManageGrade, teachersOf } from '@/lib/grade-access';
 import { checkOpenReclamation, checkResolveReclamation } from '@/lib/reclamation-rules';
 import { GradeRuleError, notifyPublications, saveGrade } from '@/lib/grade-store';
-import { evalLabel } from '@/lib/grade-utils';
+import { evaluationLabel, evaluationsOf, formatGrade } from '@/lib/grade-utils';
 
 export interface ReclamationResult {
   success: boolean;
@@ -69,19 +69,20 @@ export async function openReclamationAction(input: { noteId: string; motif: stri
     etudiant: note.etudiant,
     matiere: note.matiere,
     type: note.type,
+    evaluation: note.evaluation || note.type,
     valeurContestee: note.valeur,
     motif: input.motif.trim(),
   });
 
   const [matiere, student] = await Promise.all([
-    Matiere.findById(note.matiere).select('nom').lean(),
+    Matiere.findById(note.matiere).select('nom evaluations').lean(),
     User.findById(session.id).select('nom').lean(),
   ]);
   for (const tid of await teachersOf(session.id, note.matiere.toString())) {
     await notify({
       destinataire: tid,
       titre: `Nouvelle réclamation : ${student?.nom ?? 'un étudiant'} (${matiere?.nom ?? 'matière'})`,
-      message: `${student?.nom ?? 'Un étudiant'} conteste sa note de ${evalLabel(note.type)} (${fmt(note.valeur)}/20) : « ${input.motif.trim()} »`,
+      message: `${student?.nom ?? 'Un étudiant'} conteste sa note de ${evaluationLabel(note.evaluation || note.type, evaluationsOf(matiere))} (${formatGrade(note)}) : « ${input.motif.trim()} »`,
       lien: '/teacher/grades#reclamations',
       gravite: 'avertissement',
       dedupeKey: `reclamation:ouverte:${rec._id}:${tid}`,
@@ -134,6 +135,8 @@ export async function resolveReclamationAction(input: {
         etudiant: note.etudiant.toString(),
         matiere: note.matiere.toString(),
         type: note.type,
+        evaluation: note.evaluation || note.type,
+        absence: null,
         valeur: parsed!,
         commentaire: note.commentaire || '',
         statut: 'publiee',
@@ -154,8 +157,8 @@ export async function resolveReclamationAction(input: {
   rec.dateTraitement = new Date();
   await rec.save();
 
-  const matiere = await Matiere.findById(rec.matiere).select('nom').lean();
-  const label = `${evalLabel(rec.type)} de ${matiere?.nom ?? 'la matière'}`;
+  const matiere = await Matiere.findById(rec.matiere).select('nom evaluations').lean();
+  const label = `${evaluationLabel(rec.evaluation || rec.type, evaluationsOf(matiere))} de ${matiere?.nom ?? 'la matière'}`;
   await notify({
     destinataire: rec.etudiant.toString(),
     titre: input.decision === 'acceptee' ? `Réclamation acceptée (${matiere?.nom ?? 'matière'})` : `Réclamation refusée (${matiere?.nom ?? 'matière'})`,

@@ -11,7 +11,18 @@
  */
 import type { AgentConfigValues } from '@/models/AgentConfig';
 import type { NotificationGravite, NotificationType } from '@/models/Notification';
-import { EvalType, SimpleNote, computeSubjectAverage, evalLabel, requiredExamGrade } from './grade-utils';
+import {
+  Absence,
+  DEFAULT_EVALUATIONS,
+  EvalType,
+  EvaluationDef,
+  RattrapageRegle,
+  SimpleNote,
+  codeOf,
+  computeSubjectAverage,
+  evaluationLabel,
+  requiredExamGrade,
+} from './grade-utils';
 
 export interface RuleInput {
   etudiantId: string;
@@ -20,7 +31,14 @@ export interface RuleInput {
   matiereNom: string;
   matiereCode: string;
   type: EvalType;
+  /** Evaluation code within the subject (defaults to the type). */
+  evaluation?: string;
   valeur: number;
+  /** ABS counts as 0; ABJ disables the rules based on the grade value. */
+  absence?: Absence | null;
+  /** The subject's evaluation scheme (default DS/TP/Examen). */
+  evaluations?: EvaluationDef[];
+  regleRattrapage?: RattrapageRegle;
   /** Value before this update, if the grade already existed. */
   previousValeur?: number | null;
   /** All current grades of the student in this subject (including the new one). */
@@ -44,17 +62,23 @@ export interface PendingNotification {
 export const fmtGrade = (n: number) => (Number.isInteger(n) ? `${n}` : n.toFixed(2).replace(/\.?0+$/, ''));
 
 export function evaluateGradeRules(input: RuleInput, config: AgentConfigValues): PendingNotification[] {
-  const { etudiantId: sid, matiereId: mid, type, valeur, previousValeur, notes, mode } = input;
+  const { etudiantId: sid, matiereId: mid, type, previousValeur, notes, mode } = input;
+  const code = input.evaluation || type;
+  const evals = input.evaluations ?? DEFAULT_EVALUATIONS;
+  const calc = { rattrapage: input.regleRattrapage };
+  // ABJ is excluded from the calculation: NaN makes every value-based comparison below false.
+  const valeur = input.absence === 'ABJ' ? Number.NaN : input.absence === 'ABS' ? 0 : input.valeur;
+  const valeurTxt = input.absence === 'ABS' ? 'ABS (0/20)' : `${fmtGrade(valeur)}/20`;
   const { seuilInsuffisant, seuilCritique, seuilBaisse, seuilExcellence, regles } = config;
 
-  const moyenne = computeSubjectAverage(notes);
+  const moyenne = computeSubjectAverage(notes, evals, calc);
   const notesBefore: SimpleNote[] = notes
-    .filter((n) => n.type !== type)
-    .concat(previousValeur != null ? [{ type, valeur: previousValeur }] : []);
-  const moyenneBefore = computeSubjectAverage(notesBefore);
-  const examNeeded = requiredExamGrade(notes, seuilInsuffisant);
+    .filter((n) => codeOf(n) !== code)
+    .concat(previousValeur != null ? [{ type, evaluation: code, valeur: previousValeur }] : []);
+  const moyenneBefore = computeSubjectAverage(notesBefore, evals, calc);
+  const examNeeded = requiredExamGrade(notes, seuilInsuffisant, evals);
 
-  const label = evalLabel(type);
+  const label = evaluationLabel(code, evals);
   const matNom = `${input.matiereNom} (${input.matiereCode})`;
   const moyStr = moyenne !== null ? fmtGrade(Number(moyenne.toFixed(2))) : null;
   const pending: PendingNotification[] = [];
@@ -69,20 +93,20 @@ export function evaluateGradeRules(input: RuleInput, config: AgentConfigValues):
 
   if (regles.noteFaible && valeur < seuilInsuffisant) {
     const critique = valeur < seuilCritique;
-    const key = `note_faible:${sid}:${mid}:${type}:${valeur}`;
+    const key = `note_faible:${sid}:${mid}:${code}:${valeur}`;
     pending.push({
       destinataire: sid,
       type: 'note_faible',
       gravite: critique ? 'critique' : 'avertissement',
       titre: `Note insuffisante en ${input.matiereNom}`,
-      message: `Vous avez obtenu ${fmtGrade(valeur)}/20 au ${label} de ${matNom}.${
+      message: `Vous avez obtenu ${valeurTxt} au ${label} de ${matNom}.${
         moyStr !== null ? ` Moyenne actuelle : ${moyStr}/20.` : ''
       }${examHint} Pensez à contacter votre enseignant ou à utiliser l’Assistant IA pour un plan de révision.`,
       lien: '/student/grades',
       dedupeKey: key,
     });
     teacherAlerts.push({
-      titre: `${input.etudiantNom} : ${fmtGrade(valeur)}/20 en ${input.matiereNom}`,
+      titre: `${input.etudiantNom} : ${valeurTxt} en ${input.matiereNom}`,
       message: `Note de ${label} inférieure à ${fmtGrade(seuilInsuffisant)} pour ${input.etudiantNom} en ${matNom}.${
         moyStr !== null ? ` Moyenne matière : ${moyStr}/20.` : ''
       } Un suivi individualisé est recommandé.`,
@@ -104,7 +128,7 @@ export function evaluateGradeRules(input: RuleInput, config: AgentConfigValues):
       titre: `Baisse de ${fmtGrade(previousValeur - valeur)} points en ${input.matiereNom}`,
       message: `Votre note de ${label} en ${matNom} est passée de ${fmtGrade(previousValeur)}/20 à ${fmtGrade(valeur)}/20.`,
       lien: '/student/grades',
-      dedupeKey: `regression:${sid}:${mid}:${type}:${previousValeur}->${valeur}`,
+      dedupeKey: `regression:${sid}:${mid}:${code}:${previousValeur}->${valeur}`,
     });
   }
 
@@ -153,7 +177,7 @@ export function evaluateGradeRules(input: RuleInput, config: AgentConfigValues):
       titre: `Excellent résultat en ${input.matiereNom} 🎉`,
       message: `Félicitations ! ${fmtGrade(valeur)}/20 au ${label} de ${matNom}. Continuez ainsi.`,
       lien: '/student/grades',
-      dedupeKey: `excellence:${sid}:${mid}:${type}:${valeur}`,
+      dedupeKey: `excellence:${sid}:${mid}:${code}:${valeur}`,
     });
   }
 

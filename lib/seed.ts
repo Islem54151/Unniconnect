@@ -181,6 +181,12 @@ export async function seedDatabase(force: boolean = false) {
     credits: 5,
     semestre: 'S1',
     filiere: filiereGL._id,
+    // Deux DS et pas de TP (démo des pondérations par matière).
+    evaluations: [
+      { code: 'DS', type: 'DS', libelle: 'DS 1', poids: 0.2 },
+      { code: 'DS2', type: 'DS', libelle: 'DS 2', poids: 0.2 },
+      { code: 'examen', type: 'examen', libelle: 'Examen', poids: 0.6 },
+    ],
   });
 
   const matNoSQL = await Matiere.create({
@@ -299,17 +305,22 @@ export async function seedDatabase(force: boolean = false) {
   await Note.create({ valeur: 16.5, type: 'DS', etudiant: studentAli._id, matiere: matWeb._id });
   await Note.create({ valeur: 18.0, type: 'TP', etudiant: studentAli._id, matiere: matWeb._id });
   await Note.create({ valeur: 15.0, type: 'DS', etudiant: studentAli._id, matiere: matAlgo._id });
+  await Note.create({ valeur: 16.0, type: 'DS', evaluation: 'DS2', etudiant: studentAli._id, matiere: matAlgo._id });
   await Note.create({ valeur: 17.5, type: 'TP', etudiant: studentAli._id, matiere: matNoSQL._id });
 
   // Sarah (excellente)
   await Note.create({ valeur: 18.5, type: 'DS', etudiant: studentSarah._id, matiere: matWeb._id });
   await Note.create({ valeur: 19.0, type: 'TP', etudiant: studentSarah._id, matiere: matWeb._id });
   await Note.create({ valeur: 17.0, type: 'DS', etudiant: studentSarah._id, matiere: matAlgo._id });
+  // Absence justifiée au DS 2 : l'épreuve est exclue de sa moyenne.
+  await Note.create({ valeur: 0, absence: 'ABJ', type: 'DS', evaluation: 'DS2', etudiant: studentSarah._id, matiere: matAlgo._id });
 
   // Youssef (étudiant en difficulté / risque pour tester la détection IA)
   await Note.create({ valeur: 6.5, type: 'DS', etudiant: studentYoussef._id, matiere: matWeb._id });
   await Note.create({ valeur: 8.0, type: 'TP', etudiant: studentYoussef._id, matiere: matWeb._id });
   await Note.create({ valeur: 7.0, type: 'DS', etudiant: studentYoussef._id, matiere: matAlgo._id });
+  // Absence non justifiée au DS 2 : comptée 0.
+  await Note.create({ valeur: 0, absence: 'ABS', type: 'DS', evaluation: 'DS2', etudiant: studentYoussef._id, matiere: matAlgo._id });
 
   // Nour (moyenne)
   await Note.create({ valeur: 11.5, type: 'DS', etudiant: studentNour._id, matiere: matWeb._id });
@@ -335,6 +346,8 @@ export async function seedDatabase(force: boolean = false) {
       etudiant: n.etudiant,
       matiere: n.matiere,
       type: n.type,
+      evaluation: n.evaluation,
+      nouvelleAbsence: n.absence ?? null,
       action: 'creation',
       ancienneValeur: null,
       nouvelleValeur: n.valeur,

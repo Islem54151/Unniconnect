@@ -18,8 +18,9 @@ import {
 } from 'lucide-react';
 import { publishLotAction, saveGradesBulkAction } from '@/app/(modules)/grades/actions';
 import type { BulkGradeResult } from '@/app/(modules)/grades/actions';
+import { RATTRAPAGE_CODE, evaluationLabel, parseGradeInput } from '@/lib/grade-utils';
+import type { EvaluationDef, ParsedGrade } from '@/lib/grade-utils';
 
-type EvalType = 'DS' | 'TP' | 'examen';
 type Statut = 'brouillon' | 'publiee' | 'verrouillee';
 type SaveMode = 'brouillon' | 'publier';
 
@@ -31,6 +32,8 @@ export interface SheetAffectation {
   groupeId: string;
   groupeNom: string;
   verrouillee: boolean;
+  /** The subject's evaluation scheme (one tab per evaluation). */
+  evaluations: EvaluationDef[];
 }
 
 export interface SheetStudent {
@@ -39,14 +42,20 @@ export interface SheetStudent {
   groupeId: string;
 }
 
-/** Existing grades keyed by `${etudiantId}:${matiereId}:${type}`. */
-export type ExistingGrades = Record<string, { valeur: number; commentaire: string; statut: Statut }>;
+/** Existing grades keyed by `${etudiantId}:${matiereId}:${evaluationCode}`. */
+export type ExistingGrades = Record<
+  string,
+  { valeur: number; absence: 'ABS' | 'ABJ' | null; commentaire: string; statut: Statut }
+>;
 
-const TYPES: { value: EvalType; label: string }[] = [
-  { value: 'DS', label: 'DS (30%)' },
-  { value: 'TP', label: 'TP (20%)' },
-  { value: 'examen', label: 'Examen (50%)' },
-];
+/** Tabs of a subject: its evaluations, plus the resit while the resit session is open. */
+function tabsOf(aff: SheetAffectation, sessionRattrapage: boolean) {
+  const tabs = aff.evaluations.map((e) => ({ code: e.code, label: `${e.libelle} (${Math.round(e.poids * 100)} %)` }));
+  if (sessionRattrapage && aff.evaluations.some((e) => e.type === 'examen')) {
+    tabs.push({ code: RATTRAPAGE_CODE, label: 'Rattrapage' });
+  }
+  return tabs;
+}
 
 const STATUT_BADGE: Record<Statut, { label: string; cls: string }> = {
   brouillon: { label: 'Brouillon', cls: 'bg-amber-50 text-amber-800 border-amber-200' },
@@ -54,21 +63,21 @@ const STATUT_BADGE: Record<Statut, { label: string; cls: string }> = {
   verrouillee: { label: 'Verrouillée', cls: 'bg-slate-100 text-slate-600 border-slate-200' },
 };
 
-function parse(raw: string): number | null {
-  if (raw.trim() === '') return null;
-  const v = Number(raw.trim().replace(',', '.'));
-  return Number.isFinite(v) && v >= 0 && v <= 20 ? v : NaN;
-}
+const cell = (raw: string): ParsedGrade => parseGradeInput(raw);
+const numeric = (p: ParsedGrade) => (p.kind === 'value' ? p.valeur : null);
+/** Below the pass mark: a grade under 10, or an unjustified absence (counted 0). */
+const isLow = (p: ParsedGrade) => (p.kind === 'value' && p.valeur < 10) || (p.kind === 'absence' && p.absence === 'ABS');
 
 interface Props {
   affectations: SheetAffectation[];
   students: SheetStudent[];
   existing: ExistingGrades;
+  sessionRattrapage: boolean;
 }
 
-export default function GradeSheet({ affectations, students, existing }: Props) {
+export default function GradeSheet({ affectations, students, existing, sessionRattrapage }: Props) {
   const [affId, setAffId] = useState(affectations[0]?.id ?? '');
-  const [type, setType] = useState<EvalType>('DS');
+  const [evaluation, setEvaluation] = useState(affectations[0]?.evaluations[0]?.code ?? 'DS');
   // Kept here so the save summary survives the remount triggered by the refreshed data.
   const [result, setResult] = useState<BulkGradeResult | null>(null);
   const aff = affectations.find((a) => a.id === affId);
@@ -77,12 +86,15 @@ export default function GradeSheet({ affectations, students, existing }: Props) 
     return <p className="text-xs text-slate-400">Aucune matière ne vous est affectée.</p>;
   }
 
+  const tabs = tabsOf(aff, sessionRattrapage);
+  // The selected evaluation may not exist in another subject: fall back to its first one.
+  const current = tabs.some((t) => t.code === evaluation) ? evaluation : tabs[0]?.code ?? 'DS';
   const rows = students.filter((s) => s.groupeId === aff.groupeId);
   // Remount the body (fresh inputs) whenever the selection or the saved data changes.
   const dataKey = rows
     .map((s) => {
-      const e = existing[`${s.id}:${aff.matiereId}:${type}`];
-      return e ? `${e.valeur}|${e.commentaire}|${e.statut}` : '-';
+      const e = existing[`${s.id}:${aff.matiereId}:${current}`];
+      return e ? `${e.valeur}|${e.absence}|${e.commentaire}|${e.statut}` : '-';
     })
     .join(',');
 
@@ -94,7 +106,8 @@ export default function GradeSheet({ affectations, students, existing }: Props) 
           <h2 className="text-sm sm:text-base font-bold text-slate-800">Feuille de saisie des notes</h2>
           <p className="text-[11px] text-slate-500">
             Enregistrez en brouillon (invisible pour les étudiants) puis publiez. Virgule acceptée (12,5), arrondi au
-            quart de point. Entrée = ligne suivante. Videz une case pour supprimer la note.
+            quart de point. Tapez ABS (absence, comptée 0) ou ABJ (absence justifiée, non comptée). Entrée = ligne
+            suivante. Videz une case pour supprimer la note.
           </p>
         </div>
       </div>
@@ -120,18 +133,18 @@ export default function GradeSheet({ affectations, students, existing }: Props) 
           </select>
         </label>
         <div>
-          <span className="block text-xs font-semibold text-slate-700 mb-1">Type d’évaluation</span>
-          <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-xl">
-            {TYPES.map((t) => (
+          <span className="block text-xs font-semibold text-slate-700 mb-1">Évaluation</span>
+          <div className="flex flex-wrap gap-1 p-1 bg-slate-100 rounded-xl">
+            {tabs.map((t) => (
               <button
-                key={t.value}
+                key={t.code}
                 type="button"
                 onClick={() => {
-                  setType(t.value);
+                  setEvaluation(t.code);
                   setResult(null);
                 }}
-                className={`py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                  type === t.value ? 'bg-white text-[#03c9d7] shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                className={`flex-1 min-w-[90px] px-2 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  current === t.code ? 'bg-white text-[#03c9d7] shadow-sm' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 {t.label}
@@ -149,9 +162,9 @@ export default function GradeSheet({ affectations, students, existing }: Props) 
       )}
 
       <SheetBody
-        key={`${aff.id}:${type}:${dataKey}`}
+        key={`${aff.id}:${current}:${dataKey}`}
         aff={aff}
-        type={type}
+        evaluation={current}
         rows={rows}
         existing={existing}
         result={result}
@@ -163,14 +176,14 @@ export default function GradeSheet({ affectations, students, existing }: Props) 
 
 function SheetBody({
   aff,
-  type,
+  evaluation,
   rows,
   existing,
   result,
   setResult,
 }: {
   aff: SheetAffectation;
-  type: EvalType;
+  evaluation: string;
   rows: SheetStudent[];
   existing: ExistingGrades;
   result: BulkGradeResult | null;
@@ -180,16 +193,16 @@ function SheetBody({
   const [pending, startTransition] = useTransition();
   const inputs = useRef<(HTMLInputElement | null)[]>([]);
 
-  const existingFor = (id: string) => existing[`${id}:${aff.matiereId}:${type}`];
+  const existingFor = (id: string) => existing[`${id}:${aff.matiereId}:${evaluation}`];
   const initial = useMemo(
     () =>
       Object.fromEntries(
         rows.map((s) => {
-          const e = existing[`${s.id}:${aff.matiereId}:${type}`];
-          return [s.id, { valeur: e ? String(e.valeur) : '', commentaire: e?.commentaire ?? '' }];
+          const e = existing[`${s.id}:${aff.matiereId}:${evaluation}`];
+          return [s.id, { valeur: e ? e.absence ?? String(e.valeur) : '', commentaire: e?.commentaire ?? '' }];
         })
       ) as Record<string, { valeur: string; commentaire: string }>,
-    [rows, existing, aff.matiereId, type]
+    [rows, existing, aff.matiereId, evaluation]
   );
   const [values, setValues] = useState(initial);
   const [confirming, setConfirming] = useState<SaveMode | null>(null);
@@ -199,7 +212,7 @@ function SheetBody({
 
   // Flags shown on a row only while the cell still holds the value that was analysed.
   const anomaliesFor = (id: string) => {
-    const v = parse(values[id].valeur);
+    const v = numeric(cell(values[id].valeur));
     return (result?.anomalies ?? []).filter((a) => a.etudiantId === id && a.valeur === v);
   };
 
@@ -210,13 +223,16 @@ function SheetBody({
   const dirtyIds = rows
     .map((s) => s.id)
     .filter((id) => values[id].valeur !== initial[id].valeur || values[id].commentaire !== initial[id].commentaire);
-  const invalidIds = rows.map((s) => s.id).filter((id) => Number.isNaN(parse(values[id].valeur)));
+  const invalidIds = rows.map((s) => s.id).filter((id) => cell(values[id].valeur).kind === 'invalid');
   const draftsInLot = rows.filter((s) => existingFor(s.id)?.statut === 'brouillon').length;
   const publishedEdited = dirtyIds.filter((id) => existingFor(id)?.statut === 'publiee').length;
 
-  const filled = rows.map((s) => parse(values[s.id].valeur)).filter((v): v is number => v !== null && !Number.isNaN(v));
-  const avg = filled.length ? filled.reduce((a, b) => a + b, 0) / filled.length : null;
-  const below = filled.filter((v) => v < 10).length;
+  const cells = rows.map((s) => cell(values[s.id].valeur));
+  const filled = cells.filter((p) => p.kind === 'value' || p.kind === 'absence').length;
+  const grades = cells.map(numeric).filter((v): v is number => v !== null);
+  const avg = grades.length ? grades.reduce((a, b) => a + b, 0) / grades.length : null;
+  const below = cells.filter(isLow).length;
+  const evalLabelTxt = evaluationLabel(evaluation, aff.evaluations);
 
   const update = (id: string, field: 'valeur' | 'commentaire', v: string) => {
     setResult(null);
@@ -249,7 +265,7 @@ function SheetBody({
     startTransition(async () => {
       const res = await saveGradesBulkAction({
         affectationId: aff.id,
-        type,
+        evaluation,
         mode,
         confirmedAnomalies,
         entries: dirtyIds.map((id) => ({ etudiant: id, ...values[id] })),
@@ -260,7 +276,7 @@ function SheetBody({
 
   const publishLot = (confirmedAnomalies: string[] = []) => {
     startTransition(async () => {
-      const res = await publishLotAction({ affectationId: aff.id, type, confirmedAnomalies });
+      const res = await publishLotAction({ affectationId: aff.id, evaluation, confirmedAnomalies });
       handleResult(res, { kind: 'lot' });
     });
   };
@@ -285,7 +301,7 @@ function SheetBody({
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2 text-[11px]">
         <span className="px-2 py-1 rounded-lg bg-slate-100 text-slate-600">
-          {filled.length}/{rows.length} notes saisies
+          {filled}/{rows.length} notes saisies
         </span>
         {avg !== null && (
           <span className="px-2 py-1 rounded-lg bg-teal-50 text-teal-800 font-semibold">
@@ -320,10 +336,10 @@ function SheetBody({
           <tbody className="divide-y divide-slate-100">
             {rows.map((s, i) => {
               const v = values[s.id];
-              const parsed = parse(v.valeur);
-              const invalid = Number.isNaN(parsed);
+              const parsed = cell(v.valeur);
+              const invalid = parsed.kind === 'invalid';
               const dirty = dirtyIds.includes(s.id);
-              const low = parsed !== null && !invalid && parsed < 10;
+              const low = isLow(parsed);
               const locked = isLocked(s.id);
               const statut = existingFor(s.id)?.statut;
               const flags = anomaliesFor(s.id);
@@ -474,7 +490,7 @@ function SheetBody({
             {deletions.map((s) => (
               <li key={s.id}>
                 <span className="font-semibold">{s.nom}</span> : {initial[s.id].valeur}/20 (
-                {type === 'examen' ? 'Examen' : type}) sera supprimée
+                {evalLabelTxt}) sera supprimée
               </li>
             ))}
           </ul>

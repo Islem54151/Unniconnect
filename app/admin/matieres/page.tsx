@@ -11,6 +11,9 @@ import {
   deleteAffectationAction,
 } from '@/app/(modules)/matieres/actions';
 import SubmitButton from '@/components/ui/SubmitButton';
+import EvaluationsEditor, { type EditorMatiere } from '@/components/modules/EvaluationsEditor';
+import { Note } from '@/models/Note';
+import { evaluationsOf } from '@/lib/grade-utils';
 import { BookOpen, UserCheck, Plus, Trash2, Award, Clock } from 'lucide-react';
 
 
@@ -25,6 +28,18 @@ export default async function AdminMatieresPage() {
     Group.find().sort({ nom: 1 }),
     Affectation.find().populate('matiere enseignant groupe').sort({ anneeUniversitaire: -1 }),
   ]);
+
+  const codesParMatiere = await Note.aggregate<{ _id: unknown; codes: string[] }>([
+    { $group: { _id: '$matiere', codes: { $addToSet: '$evaluation' } } },
+  ]);
+  const editorMatieres: EditorMatiere[] = matieres.map((m) => ({
+    id: m._id.toString(),
+    nom: m.nom,
+    code: m.code,
+    verrouillee: Boolean(m.verrouillee),
+    evaluations: evaluationsOf(m).map((e) => ({ code: e.code, type: e.type, libelle: e.libelle, poids: e.poids })),
+    codesUtilises: codesParMatiere.find((c) => String(c._id) === m._id.toString())?.codes ?? [],
+  }));
 
   async function handleCreateMatiere(formData: FormData) {
     'use server';
@@ -291,6 +306,8 @@ export default async function AdminMatieresPage() {
           </table>
         </div>
       </section>
+
+      <EvaluationsEditor matieres={editorMatieres} />
     </div>
   );
 }

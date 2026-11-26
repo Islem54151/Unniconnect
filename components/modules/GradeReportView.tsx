@@ -3,6 +3,16 @@
 import { useState } from 'react';
 import { Printer, Sparkles, CheckCircle2, AlertTriangle, MessageSquareQuote, Clock } from 'lucide-react';
 import { generateGradeSummaryAction } from '@/app/(modules)/ai/actions';
+import { RATTRAPAGE_CODE, evaluationLabel } from '@/lib/grade-utils';
+import type { EvaluationDef, EvalType } from '@/lib/grade-utils';
+
+interface SummaryNote {
+  type: EvalType;
+  evaluation: string;
+  valeur: number;
+  absence: 'ABS' | 'ABJ' | null;
+  commentaire?: string;
+}
 
 interface MatiereGradeSummary {
   _id: string;
@@ -10,11 +20,8 @@ interface MatiereGradeSummary {
   code: string;
   coefficient: number;
   credits: number;
-  notes: {
-    type: 'DS' | 'TP' | 'examen';
-    valeur: number;
-    commentaire?: string;
-  }[];
+  evaluations: EvaluationDef[];
+  notes: SummaryNote[];
   moyenneMatiere: number;
   valide: boolean;
 }
@@ -62,7 +69,7 @@ export default function GradeReportView({
   const comments = matieres.flatMap((m) =>
     m.notes
       .filter((n) => n.commentaire && n.commentaire.trim() !== '')
-      .map((n) => ({ matiere: m.nom, type: n.type, valeur: n.valeur, commentaire: n.commentaire as string }))
+      .map((n) => ({ matiere: m.nom, label: evaluationLabel(n.evaluation, m.evaluations), note: n, commentaire: n.commentaire as string }))
   );
 
   return (
@@ -181,10 +188,10 @@ export default function GradeReportView({
               </div>
 
               <div className="grid grid-cols-3 gap-2 text-center text-xs bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                {EVALS.map((e) => (
-                  <div key={e.type}>
+                {slotsOf(m).map((e) => (
+                  <div key={e.code}>
                     <span className="text-[10px] text-slate-400 block">{e.label}</span>
-                    <GradeValue note={m.notes.find((n) => n.type === e.type)} />
+                    <GradeValue note={m.notes.find((n) => n.evaluation === e.code)} />
                   </div>
                 ))}
               </div>
@@ -209,11 +216,7 @@ export default function GradeReportView({
               <th className="py-3 px-4">Matière</th>
               <th className="py-3 px-3 text-center">Coeff</th>
               <th className="py-3 px-3 text-center">Crédits</th>
-              {EVALS.map((e) => (
-                <th key={e.type} className="py-3 px-3 text-center">
-                  {e.label}
-                </th>
-              ))}
+              <th className="py-3 px-3">Évaluations (poids)</th>
               <th className="py-3 px-4 text-center">Moyenne</th>
               <th className="py-3 px-4 text-center">Validation</th>
             </tr>
@@ -227,11 +230,16 @@ export default function GradeReportView({
                   <td className="py-3.5 px-4 font-semibold text-slate-800">{m.nom}</td>
                   <td className="py-3.5 px-3 text-center font-bold text-slate-700">{m.coefficient}</td>
                   <td className="py-3.5 px-3 text-center text-slate-600">{m.credits} ECTS</td>
-                  {EVALS.map((e) => (
-                    <td key={e.type} className="py-3.5 px-3 text-center">
-                      <GradeValue note={m.notes.find((n) => n.type === e.type)} />
-                    </td>
-                  ))}
+                  <td className="py-3.5 px-3">
+                    <div className="flex flex-wrap gap-x-4 gap-y-1">
+                      {slotsOf(m).map((e) => (
+                        <span key={e.code} className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
+                          <span className="text-[10px] text-slate-400">{e.label}</span>
+                          <GradeValue note={m.notes.find((n) => n.evaluation === e.code)} />
+                        </span>
+                      ))}
+                    </div>
+                  </td>
                   <td
                     className={`py-3.5 px-4 text-center font-bold text-sm ${
                       st === 'pending' ? 'text-slate-400' : st === 'ok' ? 'text-[#03c9d7]' : 'text-rose-600'
@@ -265,9 +273,9 @@ export default function GradeReportView({
               <div key={i} className="p-3 rounded-xl bg-slate-50 border border-slate-100 text-xs space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-bold text-slate-800">
-                    {c.matiere} • {c.type === 'examen' ? 'Examen' : c.type}
+                    {c.matiere} • {c.label}
                   </span>
-                  <span className={`font-bold ${c.valeur >= 10 ? 'text-[#03c9d7]' : 'text-rose-600'}`}>{c.valeur}/20</span>
+                  <GradeValue note={c.note} />
                 </div>
                 <p className="text-slate-600 italic">« {c.commentaire} »</p>
               </div>
@@ -279,11 +287,12 @@ export default function GradeReportView({
   );
 }
 
-const EVALS = [
-  { type: 'DS' as const, label: 'DS (30%)' },
-  { type: 'TP' as const, label: 'TP (20%)' },
-  { type: 'examen' as const, label: 'Examen (50%)' },
-];
+/** Columns of a subject: its evaluations with their weight, plus the resit when one was graded. */
+function slotsOf(m: MatiereGradeSummary) {
+  const slots = m.evaluations.map((e) => ({ code: e.code, label: `${e.libelle} (${Math.round(e.poids * 100)} %)` }));
+  if (m.notes.some((n) => n.evaluation === RATTRAPAGE_CODE)) slots.push({ code: RATTRAPAGE_CODE, label: 'Rattrapage' });
+  return slots;
+}
 
 type Status = 'pending' | 'ok' | 'ko';
 
@@ -298,8 +307,18 @@ function subjectStatus(m: MatiereGradeSummary): Status {
   return m.valide ? 'ok' : 'ko';
 }
 
-function GradeValue({ note }: { note?: { valeur: number; commentaire?: string } }) {
+function GradeValue({ note }: { note?: Pick<SummaryNote, 'valeur' | 'absence' | 'commentaire'> }) {
   if (!note) return <span className="text-slate-300">-</span>;
+  if (note.absence) {
+    return (
+      <span
+        className={`font-bold ${note.absence === 'ABS' ? 'text-rose-600' : 'text-slate-500'}`}
+        title={note.absence === 'ABS' ? 'Absence non justifiée : comptée 0' : 'Absence justifiée : non comptée'}
+      >
+        {note.absence}
+      </span>
+    );
+  }
   return (
     <span
       className={`font-bold ${note.valeur < 10 ? 'text-rose-600' : 'text-slate-700'}`}

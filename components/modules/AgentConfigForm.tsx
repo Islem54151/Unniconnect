@@ -237,6 +237,35 @@ export default function AgentConfigForm({ config, smtpConfigured, dernierEnvoi, 
         </section>
 
         <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm space-y-4">
+          <h2 className="text-sm sm:text-base font-bold text-slate-800 border-b border-slate-100 pb-3">Session de rattrapage</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <label htmlFor="rattrapage_sessionOuverte" className="flex items-start gap-3 text-xs text-slate-700">
+              <input
+                id="rattrapage_sessionOuverte"
+                name="rattrapage_sessionOuverte"
+                type="checkbox"
+                defaultChecked={config.rattrapage.sessionOuverte}
+                className="mt-0.5 w-4 h-4 accent-[#03c9d7]"
+              />
+              <span>
+                <span className="block font-semibold">Session de rattrapage ouverte</span>
+                <span className="block text-[11px] text-slate-500">
+                  Les enseignants saisissent les notes de rattrapage et le simulateur des étudiants passe en mode
+                  rattrapage.
+                </span>
+              </span>
+            </label>
+            <label htmlFor="rattrapage_regle" className="block">
+              <span className="block text-xs font-semibold text-slate-700 mb-1">Règle de calcul</span>
+              <select id="rattrapage_regle" name="rattrapage_regle" defaultValue={config.rattrapage.regle} className={inputCls}>
+                <option value="remplace">La note de rattrapage remplace l’examen</option>
+                <option value="maximum">La meilleure des deux notes est retenue</option>
+              </select>
+            </label>
+          </div>
+        </section>
+
+        <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm space-y-4">
           <h2 className="text-sm sm:text-base font-bold text-slate-800 border-b border-slate-100 pb-3">Réclamations</h2>
           <label htmlFor="reclamations_motifMin" className="block sm:max-w-xs">
             <span className="block text-xs font-semibold text-slate-700 mb-1">Longueur minimale du motif (caractères)</span>

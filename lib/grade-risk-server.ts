@@ -14,7 +14,7 @@ import { Affectation } from '@/models/Affectation';
 import { Notification } from '@/models/Notification';
 import { RiskScore } from '@/models/RiskScore';
 import { getAgentConfig } from './agent-config';
-import { SimpleNote, computeSubjectAverage } from './grade-utils';
+import { EvaluationDef, SimpleNote, computeSubjectAverage, effectiveValue, evaluationsOf } from './grade-utils';
 import { RiskResult, absenceRate, computeRisk } from './grade-risk';
 
 type Id = mongoose.Types.ObjectId;
@@ -24,10 +24,13 @@ interface StudentData {
   nom: string;
   groupe: string | null;
   /** Published grades by subject, in chronological order. */
-  parMatiere: Map<string, { valeur: number; type: SimpleNote['type']; date: Date }[]>;
+  parMatiere: Map<string, GradeRow[]>;
 }
 
-const avgOf = (notes: { type: SimpleNote['type']; valeur: number }[]) => computeSubjectAverage(notes);
+type GradeRow = SimpleNote & { date: Date };
+
+/** Values entering the trend: ABS counts 0, ABJ is left out. */
+const chrono = (list: GradeRow[]) => list.map((n) => effectiveValue(n)).filter((v): v is number => v !== null);
 
 /**
  * Recomputes the scores of every student in the given groups (all groups when omitted).
@@ -50,24 +53,33 @@ export async function recomputeRisks(groupIds?: string[]): Promise<number> {
   const studentIds = students.map((s) => s._id as Id);
 
   const [notes, matieres, seances, absences] = await Promise.all([
-    Note.find({ etudiant: { $in: studentIds }, ...VISIBLE_NOTE_FILTER }).select('etudiant matiere type valeur date').lean(),
-    Matiere.find().select('_id nom code coefficient').lean(),
+    Note.find({ etudiant: { $in: studentIds }, ...VISIBLE_NOTE_FILTER }).select('etudiant matiere type evaluation valeur absence date').lean(),
+    Matiere.find().select('_id nom code coefficient evaluations').lean(),
     Seance.find().select('_id matiere groupe').lean(),
     Absence.find({ etudiant: { $in: studentIds }, statut: { $in: ['absent', 'retard'] } }).select('etudiant seance statut').lean(),
   ]);
   const coefOf = new Map(matieres.map((m) => [String(m._id), m.coefficient || 1]));
+  const evalsOf = new Map<string, EvaluationDef[]>(matieres.map((m) => [String(m._id), evaluationsOf(m)]));
+  const calc = { rattrapage: config.rattrapage.regle };
+  const avgOf = (mid: string, list: GradeRow[]) => computeSubjectAverage(list, evalsOf.get(mid), calc);
   const matiereNom = new Map(matieres.map((m) => [String(m._id), m.nom]));
   const seanceInfo = new Map(seances.map((s) => [String(s._id), { matiere: String(s.matiere), groupe: String(s.groupe) }]));
 
   const data: StudentData[] = students.map((s) => {
-    const parMatiere = new Map<string, { valeur: number; type: SimpleNote['type']; date: Date }[]>();
+    const parMatiere = new Map<string, GradeRow[]>();
     notes
       .filter((n) => String(n.etudiant) === String(s._id))
       .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
       .forEach((n) => {
         const k = String(n.matiere);
         if (!parMatiere.has(k)) parMatiere.set(k, []);
-        parMatiere.get(k)!.push({ valeur: n.valeur, type: n.type, date: new Date(n.date) });
+        parMatiere.get(k)!.push({
+          valeur: n.valeur,
+          type: n.type,
+          evaluation: n.evaluation,
+          absence: n.absence,
+          date: new Date(n.date),
+        });
       });
     return { id: String(s._id), nom: s.nom, groupe: s.groupe ? String(s.groupe) : null, parMatiere };
   });
@@ -80,7 +92,7 @@ export async function recomputeRisks(groupIds?: string[]): Promise<number> {
     let sum = 0;
     let coef = 0;
     d.parMatiere.forEach((list, mid) => {
-      const a = avgOf(list);
+      const a = avgOf(mid, list);
       if (a === null) return;
       m.set(mid, a);
       sum += a * (coefOf.get(mid) ?? 1);
@@ -107,7 +119,7 @@ export async function recomputeRisks(groupIds?: string[]): Promise<number> {
       const r = computeRisk(
         {
           moyenne: avgs.get(mid) ?? null,
-          notesChrono: list.map((n) => n.valeur),
+          notesChrono: chrono(list),
           moyenneClasse: meanOrNull(classmates(d).map((o) => subjectAvg.get(o.id)?.get(mid)).filter((x): x is number => x !== undefined)),
           matieresEnDanger: enDanger,
           tauxAbsence: hebdo > 0
@@ -130,7 +142,7 @@ export async function recomputeRisks(groupIds?: string[]): Promise<number> {
     const r = computeRisk(
       {
         moyenne: generalAvg.get(d.id) ?? null,
-        notesChrono: allChrono.map((n) => n.valeur),
+        notesChrono: chrono(allChrono),
         moyenneClasse: meanOrNull(classmates(d).map((o) => generalAvg.get(o.id)).filter((x): x is number => x !== undefined)),
         matieresEnDanger: enDanger,
         tauxAbsence: groupSeances.length > 0

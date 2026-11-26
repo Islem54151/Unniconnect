@@ -11,7 +11,7 @@ import { Matiere } from '@/models/Matiere';
 import { User } from '@/models/User';
 import { Affectation } from '@/models/Affectation';
 import { Notification, NotificationType } from '@/models/Notification';
-import { EvalType, SimpleNote } from './grade-utils';
+import { Absence, EvalType, SimpleNote, evaluationsOf } from './grade-utils';
 import { evaluateGradeRules } from './grade-rules';
 import { getAgentConfig } from './agent-config';
 import { recomputeRisks } from './grade-risk-server';
@@ -20,7 +20,9 @@ interface AgentInput {
   etudiantId: string;
   matiereId: string;
   type: EvalType;
+  evaluation?: string;
   valeur: number;
+  absence?: Absence | null;
   /** Value before this update, if the grade already existed. */
   previousValeur?: number | null;
   /** 'scan' skips event-based rules (regression, validation) that need a before/after. */
@@ -35,12 +37,13 @@ export interface AgentResult {
 export async function runGradeAgent(input: AgentInput): Promise<AgentResult> {
   await connectToDatabase();
   const { etudiantId, matiereId, type, valeur, previousValeur, mode = 'event' } = input;
+  const evaluation = input.evaluation || type;
 
   const [config, student, matiere, notesDocs] = await Promise.all([
     getAgentConfig(),
     User.findById(etudiantId).select('nom groupe'),
-    Matiere.findById(matiereId).select('nom code'),
-    Note.find({ etudiant: etudiantId, matiere: matiereId, ...VISIBLE_NOTE_FILTER }).select('type valeur'),
+    Matiere.findById(matiereId).select('nom code evaluations'),
+    Note.find({ etudiant: etudiantId, matiere: matiereId, ...VISIBLE_NOTE_FILTER }).select('type evaluation valeur absence'),
   ]);
   if (!student || !matiere) return { created: 0, alerts: [] };
 
@@ -52,7 +55,12 @@ export async function runGradeAgent(input: AgentInput): Promise<AgentResult> {
     enseignantIds = [...new Set(affectations.map((a) => a.enseignant.toString()))];
   }
 
-  const notes: SimpleNote[] = notesDocs.map((n) => ({ type: n.type, valeur: n.valeur }));
+  const notes: SimpleNote[] = notesDocs.map((n) => ({
+    type: n.type,
+    evaluation: n.evaluation,
+    valeur: n.valeur,
+    absence: n.absence,
+  }));
   const pending = evaluateGradeRules(
     {
       etudiantId: etudiantId.toString(),
@@ -61,7 +69,11 @@ export async function runGradeAgent(input: AgentInput): Promise<AgentResult> {
       matiereNom: matiere.nom,
       matiereCode: matiere.code,
       type,
+      evaluation,
       valeur,
+      absence: input.absence ?? null,
+      evaluations: evaluationsOf(matiere),
+      regleRattrapage: config.rattrapage.regle,
       previousValeur,
       notes,
       enseignantIds,
@@ -94,7 +106,7 @@ export async function runGradeAgentScan(filter: { matiereIds?: string[] } = {}):
     ...VISIBLE_NOTE_FILTER,
     ...(filter.matiereIds ? { matiere: { $in: filter.matiereIds } } : {}),
   };
-  const notes = await Note.find(query).select('etudiant matiere type valeur');
+  const notes = await Note.find(query).select('etudiant matiere type evaluation valeur absence');
   let created = 0;
   const alerts: AgentResult['alerts'] = [];
   for (const n of notes) {
@@ -102,7 +114,9 @@ export async function runGradeAgentScan(filter: { matiereIds?: string[] } = {}):
       etudiantId: n.etudiant.toString(),
       matiereId: n.matiere.toString(),
       type: n.type,
+      evaluation: n.evaluation,
       valeur: n.valeur,
+      absence: n.absence,
       mode: 'scan',
     });
     created += r.created;

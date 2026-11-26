@@ -64,6 +64,10 @@ export async function saveAgentConfigAction(
       seuilEleve: num(formData, 'risque_seuilEleve'),
     },
     reclamations: { motifMin: num(formData, 'reclamations_motifMin') },
+    rattrapage: {
+      sessionOuverte: formData.get('rattrapage_sessionOuverte') === 'on',
+      regle: formData.get('rattrapage_regle') === 'maximum' ? 'maximum' : 'remplace',
+    },
   };
 
   const check = validateAgentConfig(values);

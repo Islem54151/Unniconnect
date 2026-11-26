@@ -3,6 +3,7 @@ import { requireAuth } from '@/lib/auth';
 import { Matiere } from '@/models/Matiere';
 import { Note } from '@/models/Note';
 import { effectiveStatut } from '@/lib/grade-status';
+import { evaluationLabel, evaluationsOf } from '@/lib/grade-utils';
 import DeliberationManager, { type DelibMatiere, type DelibNote } from '@/components/modules/DeliberationManager';
 import { Gavel } from 'lucide-react';
 
@@ -20,7 +21,8 @@ export default async function AdminNotesPage() {
       id: String(n._id),
       matiereId: String(n.matiere),
       etudiant: (n.etudiant as unknown as { nom?: string } | null)?.nom ?? 'Étudiant supprimé',
-      type: n.type,
+      type: evaluationLabel(n.evaluation || n.type, evaluationsOf(matieres.find((m) => String(m._id) === String(n.matiere)))),
+      absence: n.absence ?? null,
       valeur: n.valeur,
       statut: effectiveStatut(n.statut),
     }))

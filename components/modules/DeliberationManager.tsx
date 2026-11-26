@@ -29,6 +29,7 @@ export interface DelibNote {
   etudiant: string;
   type: string;
   valeur: number;
+  absence: 'ABS' | 'ABJ' | null;
   statut: 'brouillon' | 'publiee' | 'verrouillee';
 }
 
@@ -247,7 +248,7 @@ export default function DeliberationManager({ matieres, notes }: { matieres: Del
                             />
                           </div>
                         ) : (
-                          <span className={`font-black text-sm ${n.valeur >= 10 ? 'text-[#03c9d7]' : 'text-rose-600'}`}>{n.valeur}/20</span>
+                          <span className={`font-black text-sm ${!n.absence && n.valeur >= 10 ? 'text-[#03c9d7]' : 'text-rose-600'}`}>{n.absence ?? `${n.valeur}/20`}</span>
                         )}
                       </td>
                       <td className="py-2.5 px-3">
@@ -285,7 +286,7 @@ export default function DeliberationManager({ matieres, notes }: { matieres: Del
                             </button>
                             <button
                               type="button"
-                              onClick={() => setEditing({ id: n.id, valeur: String(n.valeur), motif: '' })}
+                              onClick={() => setEditing({ id: n.id, valeur: n.absence ?? String(n.valeur), motif: '' })}
                               className="px-2.5 py-1.5 rounded-lg font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 inline-flex items-center gap-1"
                             >
                               <Pencil className="w-3 h-3" /> Corriger

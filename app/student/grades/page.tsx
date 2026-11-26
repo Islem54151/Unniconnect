@@ -12,37 +12,49 @@ import StudentReclamations, {
 import { Reclamation } from '@/models/Reclamation';
 import { getAgentConfig } from '@/lib/agent-config';
 import { effectiveStatut } from '@/lib/grade-status';
-import { evalLabel } from '@/lib/grade-utils';
+import {
+  PASS_MARK,
+  codeOf,
+  computeSubjectAverage,
+  evaluationLabel,
+  evaluationsOf,
+  formatGrade,
+  mentionFor,
+} from '@/lib/grade-utils';
+import type { EvaluationDef } from '@/lib/grade-utils';
 
-
+/** Subject populated on a grade or a complaint. */
+type PopulatedMatiere = { _id: { toString(): string }; nom?: string; evaluations?: EvaluationDef[] } | null;
+const matiereOf = (doc: { matiere: unknown }) => doc.matiere as PopulatedMatiere;
 
 export default async function StudentGradesPage() {
   const session = await requireAuth(['student']);
   await connectToDatabase();
 
   const user = await User.findById(session.id).populate('groupe');
-  const userGroup = user?.groupe as any;
+  const userGroup = user?.groupe as unknown as { nom?: string } | null;
 
-  // Find all subjects for this student's filiere/group
-  const notes = await Note.find({ etudiant: session.id, ...VISIBLE_NOTE_FILTER }).populate('matiere');
-  const allMatieres = await Matiere.find().sort({ code: 1 });
+  const [notes, allMatieres, config] = await Promise.all([
+    Note.find({ etudiant: session.id, ...VISIBLE_NOTE_FILTER }).populate('matiere'),
+    Matiere.find().sort({ code: 1 }),
+    getAgentConfig(),
+  ]);
+  const calc = { rattrapage: config.rattrapage.regle };
 
-  // Map notes to each matiere
+  // Each subject is computed with its own evaluation scheme (lib/grade-utils.ts).
   const matieresSummaries = allMatieres.map((m) => {
-    const subjectNotes = notes.filter((n) => (n.matiere as any)?._id?.toString() === m._id.toString());
-
-    // Weighted average: DS 30%, TP 20%, Exam 50%
-    let totalWeight = 0;
-    let weightedSum = 0;
-
-    subjectNotes.forEach((n) => {
-      const w = n.type === 'examen' ? 0.5 : n.type === 'DS' ? 0.3 : 0.2;
-      weightedSum += n.valeur * w;
-      totalWeight += w;
-    });
-
-    const moyenneMatiere = totalWeight > 0 ? weightedSum / totalWeight : 0;
-    const isValide = moyenneMatiere >= 10;
+    const evaluations = evaluationsOf(m).map((e) => ({ code: e.code, type: e.type, libelle: e.libelle, poids: e.poids }));
+    const subjectNotes = notes
+      .filter((n) => matiereOf(n)?._id?.toString() === m._id.toString())
+      .map((n) => ({
+        type: n.type,
+        evaluation: codeOf(n),
+        valeur: n.valeur,
+        absence: n.absence ?? null,
+        commentaire: n.commentaire,
+      }));
+    const moyenne = computeSubjectAverage(subjectNotes, evaluations, calc);
+    const moyenneMatiere = moyenne ?? 0;
 
     return {
       _id: m._id.toString(),
@@ -50,17 +62,13 @@ export default async function StudentGradesPage() {
       code: m.code,
       coefficient: m.coefficient,
       credits: m.credits,
-      notes: subjectNotes.map((n) => ({
-        type: n.type,
-        valeur: n.valeur,
-        commentaire: n.commentaire,
-      })),
+      evaluations,
+      notes: subjectNotes,
       moyenneMatiere: Number(moyenneMatiere.toFixed(2)),
-      valide: isValide,
+      valide: moyenne !== null && moyenne >= PASS_MARK,
     };
   });
 
-  // Calculate general weighted average
   let totalWeightedGeneral = 0;
   let totalCoefficientsGeneral = 0;
   let totalCreditsAcquis = 0;
@@ -68,40 +76,34 @@ export default async function StudentGradesPage() {
 
   matieresSummaries.forEach((m) => {
     totalCreditsRequis += m.credits;
-    if (m.valide) {
-      totalCreditsAcquis += m.credits;
-    }
+    if (m.valide) totalCreditsAcquis += m.credits;
     // Subjects with no grade yet are not counted as 0 in the general average.
     if (m.notes.length === 0) return;
     totalWeightedGeneral += m.moyenneMatiere * m.coefficient;
     totalCoefficientsGeneral += m.coefficient;
   });
 
-  const moyenneGenerale =
-    totalCoefficientsGeneral > 0 ? totalWeightedGeneral / totalCoefficientsGeneral : 0;
-
-  let mention = 'Ajourné';
-  if (moyenneGenerale >= 16) mention = 'Très Bien';
-  else if (moyenneGenerale >= 14) mention = 'Bien';
-  else if (moyenneGenerale >= 12) mention = 'Assez Bien';
-  else if (moyenneGenerale >= 10) mention = 'Passable';
+  const moyenneGenerale = totalCoefficientsGeneral > 0 ? totalWeightedGeneral / totalCoefficientsGeneral : 0;
+  const mention = mentionFor(moyenneGenerale);
+  const labelOf = (n: { matiere: unknown; evaluation?: string; type: string }) =>
+    evaluationLabel(n.evaluation || n.type, evaluationsOf(matiereOf(n)));
 
   // Complaints: published grades that are not locked and have no open complaint can be contested.
-  const [reclamationDocs, config] = await Promise.all([
-    Reclamation.find({ etudiant: session.id }).populate('matiere', 'nom').sort({ createdAt: -1 }).lean(),
-    getAgentConfig(),
-  ]);
+  const reclamationDocs = await Reclamation.find({ etudiant: session.id })
+    .populate('matiere', 'nom evaluations')
+    .sort({ createdAt: -1 })
+    .lean();
   const openNoteIds = new Set(reclamationDocs.filter((r) => r.statut === 'ouverte').map((r) => String(r.note)));
   const eligibles: EligibleNote[] = notes
     .filter((n) => effectiveStatut(n.statut) === 'publiee' && !openNoteIds.has(n._id.toString()))
     .map((n) => ({
       noteId: n._id.toString(),
-      label: `${(n.matiere as any)?.nom ?? 'Matière'} • ${evalLabel(n.type)} • ${n.valeur}/20`,
+      label: `${matiereOf(n)?.nom ?? 'Matière'} • ${labelOf(n)} • ${formatGrade(n)}`,
     }));
   const reclamations: StudentReclamationItem[] = reclamationDocs.map((r) => ({
     id: String(r._id),
     matiere: (r.matiere as unknown as { nom?: string })?.nom ?? 'Matière',
-    type: evalLabel(r.type),
+    type: labelOf(r),
     valeurContestee: r.valeurContestee,
     motif: r.motif,
     statut: r.statut,
@@ -115,14 +117,18 @@ export default async function StudentGradesPage() {
       <GradeReportView
         studentName={user?.nom || session.nom}
         studentEmail={user?.email || session.email}
-        groupName={userGroup ? userGroup.nom : 'GL-4A'}
+        groupName={userGroup?.nom ?? 'GL-4A'}
         matieres={matieresSummaries}
         moyenneGenerale={Number(moyenneGenerale.toFixed(2))}
         mention={mention}
         totalCreditsAcquis={totalCreditsAcquis}
         totalCreditsRequis={totalCreditsRequis}
       />
-      <GradeSimulator matieres={matieresSummaries} />
+      <GradeSimulator
+        matieres={matieresSummaries}
+        rattrapage={config.rattrapage}
+        seuil={PASS_MARK}
+      />
       <StudentReclamations eligibles={eligibles} reclamations={reclamations} motifMin={config.reclamations.motifMin} />
     </div>
   );

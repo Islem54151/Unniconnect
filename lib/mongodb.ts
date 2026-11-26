@@ -5,6 +5,7 @@ interface MongooseCache {
   conn: typeof mongoose | null;
   promise: Promise<typeof mongoose> | null;
   memoryServer?: MongoMemoryServer | MongoMemoryReplSet;
+  migrated?: boolean;
 }
 
 declare global {
@@ -66,6 +67,12 @@ export async function connectToDatabase(): Promise<typeof mongoose> {
   } catch (e) {
     cached.promise = null;
     throw e;
+  }
+
+  if (!cached.migrated) {
+    cached.migrated = true;
+    const { runMigrations } = await import('./migrations');
+    await runMigrations();
   }
 
   return cached.conn;

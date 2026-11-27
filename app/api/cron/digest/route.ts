@@ -15,3 +15,6 @@ export async function POST(request: Request) {
   const result = await sendCriticalDigest();
   return Response.json(result);
 }
+
+/** Vercel Cron appelle la route en GET, avec le même en-tête `Authorization: Bearer <CRON_SECRET>`. */
+export const GET = POST;

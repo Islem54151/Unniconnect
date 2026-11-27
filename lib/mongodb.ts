@@ -24,12 +24,14 @@ export async function connectToDatabase(): Promise<typeof mongoose> {
   }
 
   if (!cached.promise) {
+    const configuredUri = process.env.MONGODB_URI;
+    // A hosted database (Atlas) can take several seconds to answer on a cold start.
     const opts = {
       bufferCommands: false,
-      serverSelectionTimeoutMS: 3000,
+      serverSelectionTimeoutMS: configuredUri ? 15000 : 3000,
     };
 
-    const uri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/uniconnectdb';
+    const uri = configuredUri || 'mongodb://127.0.0.1:27017/uniconnectdb';
 
     cached.promise = (async () => {
       try {
@@ -37,6 +39,12 @@ export async function connectToDatabase(): Promise<typeof mongoose> {
         console.log(`[MongoDB] Connected to database: ${uri.replace(/\/\/.*@/, '//***@')}`);
         return m;
       } catch (err) {
+        // In production a configured database must be reached: never silently switch to a throwaway
+        // in-memory database (data would be lost, and the binary is not available on serverless hosts).
+        if (configuredUri && process.env.NODE_ENV === 'production') {
+          console.error(`[MongoDB] Could not connect to the configured database: ${(err as Error).message}`);
+          throw err;
+        }
         console.warn(`[MongoDB] Could not connect to ${uri}: ${(err as Error).message}. Initializing development in-memory MongoDB...`);
         try {
           const { MongoMemoryServer: MemoryServer, MongoMemoryReplSet: MemoryReplSet } = await import(
